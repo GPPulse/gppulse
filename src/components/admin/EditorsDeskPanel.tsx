@@ -147,7 +147,6 @@ export function EditorsDeskPanel() {
     const c = draft.content;
     const origin = window.location.origin;
     const url = `${origin}/archive/${selected.slug ?? selected.id}`;
-    const stats = c.by_the_numbers.slice(0, 3).map((x) => `${x.value} — ${x.label}`).join("\n");
     const deals = c.deal_tracker.filter((d) => d.ev_ebitda_multiple).slice(0, 3)
       .map((d) => `• ${d.sponsor} → ${d.target}${d.sector ? ` (${d.sector})` : ""}: ${d.ev_ebitda_multiple?.toFixed(1)}x`).join("\n");
     const lede = c.editors_note;
@@ -155,7 +154,6 @@ export function EditorsDeskPanel() {
       lede?.headline ?? draft.subject,
       "",
       ...(lede?.paragraphs ?? []).slice(0, 2),
-      stats ? `\nBy the numbers:\n${stats}` : "",
       deals ? `\nDisclosed multiples this ${c.edition === "weekly" ? "week" : "morning"}:\n${deals}` : "",
       "",
       `Full issue (free): ${url}`,
@@ -255,23 +253,6 @@ export function EditorsDeskPanel() {
                 <Input value={draft.content.editors_note?.headline ?? ""} placeholder="Headline — a claim, not a topic" onChange={(e) => patch((c) => { c.editors_note = { ...(c.editors_note ?? { paragraphs: [] }), headline: e.target.value }; })} className="font-bold" />
                 <Textarea rows={9} value={(draft.content.editors_note?.paragraphs ?? []).join("\n\n")} placeholder="Two or three paragraphs. Blank line between them." onChange={(e) => patch((c) => { c.editors_note = { ...(c.editors_note ?? { headline: "" }), paragraphs: e.target.value.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean) }; })} className="font-serif text-[15px] leading-relaxed" />
                 <Input value={draft.content.closing_line ?? ""} placeholder="Closing line (sign-off)" onChange={(e) => patch((c) => { c.closing_line = e.target.value || null; })} />
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-3"><CardTitle className="text-base">By the numbers</CardTitle></CardHeader>
-              <CardContent className="grid sm:grid-cols-3 gap-3">
-                {[0, 1, 2].map((i) => {
-                  const s = draft.content.by_the_numbers[i] ?? { value: "", label: "", context: "" };
-                  const set = (k: "value" | "label" | "context", v: string) => patch((c) => { while (c.by_the_numbers.length <= i) c.by_the_numbers.push({ value: "", label: "" }); c.by_the_numbers[i] = { ...c.by_the_numbers[i], [k]: v }; c.by_the_numbers = c.by_the_numbers.filter((x) => x.value || x.label); });
-                  return (
-                    <div key={i} className="space-y-1.5">
-                      <Input value={s.value} placeholder="7.2x" onChange={(e) => set("value", e.target.value)} className="text-xl font-extrabold" />
-                      <Input value={s.label} placeholder="Label" onChange={(e) => set("label", e.target.value)} />
-                      <Input value={s.context ?? ""} placeholder="Context" onChange={(e) => set("context", e.target.value)} className="text-xs" />
-                    </div>
-                  );
-                })}
               </CardContent>
             </Card>
 

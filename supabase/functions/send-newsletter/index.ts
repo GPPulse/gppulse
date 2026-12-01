@@ -4,6 +4,7 @@ import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import { normalizeContent } from "../_shared/content.ts";
 import { renderIssueEmail } from "../_shared/email.ts";
 import { CONFIG } from "../_shared/config.ts";
+import { pingIndexNow } from "../_shared/indexnow.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -76,7 +77,7 @@ serve(async (req: Request): Promise<Response> => {
     const issueDate = nl.sent_at ? new Date(nl.sent_at) : new Date();
     const webUrl = `${cfg.siteUrl}/archive/${nl.slug ?? nl.id}`;
 
-    const render = (s: Subscriber, referralCount: number) =>
+    const render = (s: Subscriber, referralCount: number, editorView = false) =>
       renderIssueEmail(content, {
         siteUrl: cfg.siteUrl, issueNumber: nl.issue_number, issueDate, subject: nl.subject, preheader: nl.preheader,
         webUrl,
@@ -84,7 +85,7 @@ serve(async (req: Request): Promise<Response> => {
         preferencesUrl: `${cfg.siteUrl}/preferences?token=${s.unsubscribe_token ?? ""}`,
         referralUrl: `${cfg.siteUrl}/?ref=${s.referral_code ?? ""}`,
         referralCount, firstName: s.first_name,
-        postalAddress: cfg.postalAddress, editorName: cfg.editorName, editorTitle: cfg.editorTitle,
+        postalAddress: cfg.postalAddress, editorName: cfg.editorName, editorTitle: cfg.editorTitle, editorView,
       });
 
     const unsubHeaders = (s: Subscriber) => ({
@@ -96,7 +97,8 @@ serve(async (req: Request): Promise<Response> => {
     if (test_email) {
       const { data: sub } = await supabase.from("subscribers").select("id, email, first_name, referral_code, unsubscribe_token").eq("email", test_email.toLowerCase()).maybeSingle();
       const s: Subscriber = sub ?? { id: "test", email: test_email, first_name: "Test", referral_code: "preview", unsubscribe_token: "preview" };
-      const html = render(s, 0);
+      // The editor's draft carries the source of each item; the subscriber send never does.
+      const html = render(s, 0, true);
       const result = await resendOne(resendKey, {
         from: cfg.from, to: [test_email], reply_to: cfg.replyTo, subject: `[TEST] ${nl.subject}`, html,
         headers: unsubHeaders(s), tags: [{ name: "kind", value: "test" }],
@@ -109,6 +111,13 @@ serve(async (req: Request): Promise<Response> => {
       return new Response(JSON.stringify({ message: `Issue #${nl.issue_number} is already ${nl.status}`, skipped: true }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
     const approved = nl.status === "approved" || nl.status === "scheduled";
+    // An issue that failed its own check never goes out unattended, even with AUTO_SEND on.
+    const flags = ((nl.content as { quality_flags?: string[] } | null)?.quality_flags ?? []).filter(Boolean);
+    if (!approved && !force && flags.length) {
+      return new Response(JSON.stringify({ message: `Issue #${nl.issue_number} is held for the editor: ${flags.join(" ")} Approve it in the Editor's Desk to send.`, skipped: true, held: true }), {
+        status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     if (!approved && !force && !(internal && cfg.autoSend)) {
       return new Response(JSON.stringify({ message: `Issue #${nl.issue_number} is a draft. Approve it in the Editor's Desk first (or set AUTO_SEND=true for unattended sends).`, skipped: true }), {
         status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -171,6 +180,10 @@ serve(async (req: Request): Promise<Response> => {
       status: "sent", sent_at: new Date().toISOString(), recipient_count: sent,
       send_log: { sent, failed, errors: errors.slice(0, 10), by: staff?.email ?? "pipeline", at: new Date().toISOString() },
     }).eq("id", nl.id);
+
+    // The issue is now public at /archive/<slug>. Tell the search engines; best effort, never blocks the send.
+    const indexnow = await pingIndexNow([`/archive/${nl.slug ?? nl.id}`, "/", "/archive", "/deals", "/sponsors", "/comps", "/funds", "/people-moves"]);
+    console.log("indexnow", indexnow);
 
     return new Response(JSON.stringify({ message: `Issue #${nl.issue_number} sent to ${sent} subscribers${failed ? ` (${failed} failed)` : ""}`, sent, failed, errors: errors.slice(0, 5) }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },

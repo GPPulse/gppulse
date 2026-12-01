@@ -11,9 +11,7 @@ import {
   NewsletterContentV2,
   RadarItem,
   Scoreboard,
-  Stat,
 } from "@/lib/newsletter-content";
-import { SITE } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 // Web rendering of an issue. Mirrors the email sections one-for-one so what the
@@ -68,18 +66,16 @@ function BelowRadar({ items }: { items?: RadarItem[] }) {
   if (!items?.length) return null;
   return (
     <section className="px-6 md:px-8">
-      <Label sub="no press release, no wire story — found by us">Below the radar</Label>
+      <Label sub="deals you won't read anywhere else">Below the radar</Label>
       <div className="divide-y divide-border/40">
         {items.map((r, i) => {
           const take = (r as RadarItem & { take?: string }).take;
           return (
             <div key={i} className="py-3.5 first:pt-0">
-              <div className="mb-1.5"><Chip dark>{r.found_via}</Chip>{!r.confirmed && <Chip>Unconfirmed</Chip>}</div>
-              <p className="text-[15.5px] leading-snug"><Ext href={r.source_url}>{r.headline}</Ext></p>
+              <p className="text-[15.5px] leading-snug font-medium">{r.headline}</p>
               {r.body && <p className="text-sm text-foreground/80 leading-relaxed mt-1">{r.body}</p>}
               {take && <Take label="Our read">{take}</Take>}
               <File lines={r.file} />
-              <p className="font-mono text-[10px] text-muted-foreground mt-1.5">Found at: {r.source}</p>
             </div>
           );
         })}
@@ -97,7 +93,7 @@ function ScoreboardView({ sb, weekly }: { sb?: Scoreboard | null; weekly?: boole
     ...(weekly ? [{ title: "Sector pace: week vs 4-wk avg", rows: sb.sectors.filter((s) => s.this_week || s.weekly_avg).map((s) => ({ k: s.sector, v: <><b>{s.this_week}</b> vs {s.weekly_avg}</> })) }] : []),
   ].filter((c) => c.rows.length);
   if (!cols.length) return null;
-  const sub = sb.radar?.total ? `last ${sb.window_days} days · ${sb.radar.total} deals tracked · ${sb.radar.below} had no press release` : `last ${sb.window_days} days`;
+  const sub = sb.radar?.total ? `last ${sb.window_days} days · ${sb.radar.total} deals tracked · ${sb.radar.below} reported only here` : `last ${sb.window_days} days`;
   return (
     <section className="px-6 md:px-8">
       <Label sub={sub}>The scoreboard</Label>
@@ -136,24 +132,6 @@ function Ticker({ quotes }: { quotes: MarketQuote[] }) {
   );
 }
 
-function Numbers({ stats }: { stats: Stat[] }) {
-  if (!stats?.length) return null;
-  return (
-    <section className="px-6 md:px-8">
-      <Label>By the numbers</Label>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pb-2">
-        {stats.slice(0, 3).map((s, i) => (
-          <div key={i}>
-            <p className="text-4xl font-extrabold tracking-tight leading-none">{s.value}</p>
-            <p className="font-bold text-sm mt-2">{s.label}</p>
-            {s.context && <p className="text-xs text-muted-foreground mt-0.5 leading-snug">{s.context}</p>}
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
 function Headlines({ items, title = "The headlines", takeLabel = "Why it matters" }: { items: Article[]; title?: string; takeLabel?: string }) {
   if (!items?.length) return null;
   return (
@@ -167,7 +145,6 @@ function Headlines({ items, title = "The headlines", takeLabel = "Why it matters
               <p className="text-base leading-snug"><Ext href={a.source_url}>{a.title}</Ext></p>
               {a.summary && <p className="text-sm text-foreground/80 leading-relaxed mt-1">{a.summary}</p>}
               {a.why_it_matters && <Take label={takeLabel}>{a.why_it_matters}</Take>}
-              <p className="font-mono text-[10px] text-muted-foreground mt-1.5">{a.source}</p>
             </div>
           </li>
         ))}
@@ -195,7 +172,7 @@ function Deals({ deals, weekly }: { deals: DealRow[]; weekly?: boolean }) {
           const parties = [d.advisors ? `Advisors: ${d.advisors}` : "", d.lender ? `Debt: ${d.lender}` : ""].filter(Boolean).join("  ·  ");
           return (
             <div key={d.id ?? i} className="py-3.5 first:pt-0">
-              <div className="mb-1.5"><Chip dark={d.featured}>{DEAL_TYPE_LABEL[d.deal_type] ?? "Deal"}</Chip>{d.featured && <Chip dark>Deal of the day</Chip>}</div>
+              <div className="mb-1.5"><Chip dark={d.featured}>{DEAL_TYPE_LABEL[d.deal_type] ?? "Deal"}</Chip>{d.featured && <Chip dark>Deal of the day</Chip>}{d.first_seen && <Chip dark>First here {new Date(`${d.first_seen}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</Chip>}</div>
               <p className="text-[15px] leading-snug"><strong>{d.sponsor}</strong> {verb(d.deal_type)} <Ext href={d.source_url}>{d.target}</Ext>{d.platform && d.deal_type === "add-on" && <span className="text-muted-foreground"> via {d.platform}</span>}</p>
               <p className="font-mono text-[11px] text-muted-foreground mt-1">{facts.join("  ·  ")}</p>
               {d.summary && <p className="text-sm text-foreground/80 leading-relaxed mt-1">{d.summary}</p>}
@@ -224,7 +201,7 @@ function Funds({ funds, weekly }: { funds: FundRow[]; weekly?: boolean }) {
             return (
               <tr key={f.id ?? i}>
                 <td className="py-2.5 pr-4 align-top">
-                  {/sec form d/i.test(f.source) && <Chip>SEC filing</Chip>}<Ext href={f.source_url}>{f.firm} — {f.fund_name}</Ext>
+                  <Ext href={f.source_url}>{f.firm} — {f.fund_name}</Ext>
                   <p className="text-xs text-foreground/80 mt-0.5">{[f.strategy, f.headquarters].filter(Boolean).join(" · ")}</p>
                 </td>
                 <td className="py-2.5 text-right align-top whitespace-nowrap">
@@ -303,10 +280,8 @@ export function IssueView({ content: c, issueNumber, date, className, compact }:
                 <p key={i} className="font-serif text-[17px] leading-relaxed">{p}</p>
               ))}
             </div>
-            <p className="text-sm text-muted-foreground mt-3">— {c.editors_note.byline ?? SITE.editor.name}</p>
           </section>
         )}
-        <Numbers stats={c.by_the_numbers} />
         <BelowRadar items={c.below_radar} />
         <Deals deals={c.deal_tracker} weekly={c.edition === "weekly"} />
         <Items title="On the market" sub="processes we're hearing about" items={c.on_the_market} boxed />
@@ -316,6 +291,20 @@ export function IssueView({ content: c, issueNumber, date, className, compact }:
         <People items={c.people_moves} />
         <Headlines items={c.market_pulse} title="Macro & credit" takeLabel="For the LMM" />
         <Items title="Overheard" items={c.overheard} />
+        {(c.weekend_reads ?? []).length > 0 && (
+          <section className="px-6 md:px-8">
+            <Label sub="the week's best long reads, picked by the desk">Weekend reading</Label>
+            <ol className="divide-y divide-border/40">
+              {(c.weekend_reads ?? []).map((r, i) => (
+                <li key={r.url} className="py-4 first:pt-0">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mb-1">{String(i + 1).padStart(2, "0")} · {r.publisher}{r.minutes ? ` · ${r.minutes} min` : ""}</p>
+                  <p className="text-base leading-snug font-semibold"><Ext href={r.url}>{r.title}</Ext></p>
+                  <p className="font-serif text-[15px] leading-relaxed mt-1.5">{r.note}</p>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
         {c.the_read && (
           <section className="px-6 md:px-8">
             <Label sub="one piece worth your time">The read</Label>
@@ -331,7 +320,6 @@ export function IssueView({ content: c, issueNumber, date, className, compact }:
         {c.closing_line && (
           <section className="px-6 md:px-8">
             <p className="font-serif text-[15px] leading-relaxed">{c.closing_line}</p>
-            <p className="text-sm text-muted-foreground mt-1">— {SITE.editor.name}, {SITE.editor.title}</p>
           </section>
         )}
       </div>
