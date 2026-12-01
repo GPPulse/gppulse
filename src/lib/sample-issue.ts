@@ -13,7 +13,6 @@ export const SAMPLE_ISSUE: NewsletterContentV2 = {
       "The more interesting signal is the debt. One of the two was financed with a unitranche at S+525 and 4.0x total leverage, from a lender that was quoting S+575 and 3.5x in June on comparable credits. Fifty basis points and half a turn in four months is a lender that needs to deploy. If you've got a platform with $8–12M of EBITDA and a clean trailing twelve, go back to the lenders who passed on you in the spring.",
       "High conviction: the bid-ask in LMM industrials is closing from the seller side. Low conviction: that it lasts past year-end once the LP distributions start flowing and the pressure comes off.",
     ],
-    byline: "Carl Schlotman",
   },
   market_data: [
     { symbol: "^GSPC", name: "S&P 500", price: 6812.4, change: 22.1, changePercent: 0.33, unit: "index" },
@@ -22,11 +21,7 @@ export const SAMPLE_ISSUE: NewsletterContentV2 = {
     { symbol: "SOFR", name: "SOFR", price: 4.09, change: 0, changePercent: 0, unit: "percent" },
     { symbol: "HY_OAS", name: "HY spread", price: 3.02, change: -0.04, changePercent: 0, unit: "percent" },
   ],
-  by_the_numbers: [
-    { value: "7.2x", label: "Median disclosed EV/EBITDA", context: "across 6 LMM deals with terms, trailing 30 days" },
-    { value: "S+525", label: "Unitranche pricing seen this week", context: "4.0x total leverage, $9M EBITDA industrial" },
-    { value: "$410M", label: "Largest sub-$1B final close", context: "oversubscribed vs. $350M target" },
-  ],
+  by_the_numbers: [],
   top_headlines: [
     {
       id: "s1",

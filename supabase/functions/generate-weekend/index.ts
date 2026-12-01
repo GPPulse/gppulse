@@ -95,7 +95,7 @@ OUTPUT (JSON only):
 
     const content: NewsletterContentV2 = {
       ...emptyContent("special"),
-      editors_note: { headline: tidy(out.intro_headline || "Weekend Reading"), paragraphs: [tidy(out.intro)].filter(Boolean), byline: CONFIG.editorName },
+      editors_note: { headline: tidy(out.intro_headline || "Weekend Reading"), paragraphs: [tidy(out.intro)].filter(Boolean) },
       weekend_reads: reads,
       closing_line: tidy(out.closing_line) || null,
       quality_flags: [],

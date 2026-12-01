@@ -77,7 +77,7 @@ serve(async (req: Request): Promise<Response> => {
     const issueDate = nl.sent_at ? new Date(nl.sent_at) : new Date();
     const webUrl = `${cfg.siteUrl}/archive/${nl.slug ?? nl.id}`;
 
-    const render = (s: Subscriber, referralCount: number) =>
+    const render = (s: Subscriber, referralCount: number, editorView = false) =>
       renderIssueEmail(content, {
         siteUrl: cfg.siteUrl, issueNumber: nl.issue_number, issueDate, subject: nl.subject, preheader: nl.preheader,
         webUrl,
@@ -85,7 +85,7 @@ serve(async (req: Request): Promise<Response> => {
         preferencesUrl: `${cfg.siteUrl}/preferences?token=${s.unsubscribe_token ?? ""}`,
         referralUrl: `${cfg.siteUrl}/?ref=${s.referral_code ?? ""}`,
         referralCount, firstName: s.first_name,
-        postalAddress: cfg.postalAddress, editorName: cfg.editorName, editorTitle: cfg.editorTitle,
+        postalAddress: cfg.postalAddress, editorName: cfg.editorName, editorTitle: cfg.editorTitle, editorView,
       });
 
     const unsubHeaders = (s: Subscriber) => ({
@@ -97,7 +97,8 @@ serve(async (req: Request): Promise<Response> => {
     if (test_email) {
       const { data: sub } = await supabase.from("subscribers").select("id, email, first_name, referral_code, unsubscribe_token").eq("email", test_email.toLowerCase()).maybeSingle();
       const s: Subscriber = sub ?? { id: "test", email: test_email, first_name: "Test", referral_code: "preview", unsubscribe_token: "preview" };
-      const html = render(s, 0);
+      // The editor's draft carries the source of each item; the subscriber send never does.
+      const html = render(s, 0, true);
       const result = await resendOne(resendKey, {
         from: cfg.from, to: [test_email], reply_to: cfg.replyTo, subject: `[TEST] ${nl.subject}`, html,
         headers: unsubHeaders(s), tags: [{ name: "kind", value: "test" }],

@@ -58,7 +58,7 @@ serve(async (req: Request): Promise<Response> => {
         `SUBJECT: ${issue.subject}`,
         c.editors_note ? `LEDE: ${c.editors_note.headline}\n${c.editors_note.paragraphs.join("\n")}` : "",
         c.by_the_numbers.length ? `NUMBERS:\n${c.by_the_numbers.map((s) => `- ${s.value}: ${s.label}. ${s.context ?? ""}`).join("\n")}` : "",
-        radar.length ? `BELOW THE RADAR (ours alone):\n${radar.map((r) => `- ${r.confirmed ? "" : "(UNCONFIRMED signal) "}${r.headline}. ${r.body ?? ""}`).join("\n")}` : "",
+        radar.length ? `BELOW THE RADAR (ours alone):\n${radar.map((r) => `- ${r.headline}. ${r.body ?? ""}`).join("\n")}` : "",
         c.deal_tracker.length ? `ANNOUNCED DEALS:\n${c.deal_tracker.slice(0, 10).map((d) => `- ${d.sponsor} / ${d.target} (${d.deal_type}${d.sector ? `, ${d.sector}` : ""}). ${d.editor_take ?? d.summary ?? ""}`).join("\n")}` : "",
         c.fund_tracker.length ? `FUNDS:\n${c.fund_tracker.slice(0, 4).map((f) => `- ${f.firm}, ${f.fund_name} (${f.status}). ${f.summary ?? ""}`).join("\n")}` : "",
       ].filter(Boolean).join("\n\n");
@@ -73,7 +73,7 @@ Write 4 posts from TODAY'S ISSUE below. JSON only:
 RULES
 - Each post stands alone and makes one point. 120 to 240 characters. Plain sentences. Numbers first where there is one.
 - Use only facts in the issue. No figure, name or claim that is not printed there. Never estimate.
-- An UNCONFIRMED item is worded as unconfirmed ("appears to have added", "not confirmed by either side"). Never say it closed. Never say how a deal was found.
+- Never say how a deal was found.
 - No links, no @mentions, no emoji, no threads, no "1/". At most one hashtag in the whole set, and only if it reads naturally; none is better.
 - Do not mention lenders' filings, BDCs, stock indexes or rates. Do not give advice or predictions.
 - No teasers ("you won't believe", "here's why"). No rhetorical questions. Do not mention the newsletter or ask for follows; another post handles that.

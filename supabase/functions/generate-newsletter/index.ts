@@ -208,7 +208,7 @@ async function editorialPass(
     .map((d, i) => `[${i + 1}] ${d.first_seen ? `(FIRST HERE: in our tracker since ${d.first_seen}) ` : ""}${d.sponsor} → ${d.target}${d.platform ? ` (add-on to ${d.platform})` : ""} | ${d.deal_type} | ${d.sector ?? "sector n/d"}${d.hq_state ? ` | ${d.hq_state}` : ""}${d.seller_type ? ` | seller: ${d.seller_type}` : ""} | EV ${d.enterprise_value_millions ?? "n/d"}M | EBITDA ${d.ebitda_millions ?? "n/d"}M | ${d.ev_ebitda_multiple ?? "n/d"}x${d.advisors ? ` | advisors: ${d.advisors}` : ""}${d.lender ? ` | lender: ${d.lender}` : ""}\n    ${d.summary ?? ""}${fmtFile(d.file)}`)
     .join("\n");
   const fmtRadar = input.radar
-    .map((r, i) => `[${i + 1}] ${r.found_via === FOUND_VIA_LABEL.sec_filing ? "(LENDER LOAN) " : ""}${r.confirmed ? "" : "(UNCONFIRMED) "}${r.headline}\n    ${r.body ?? ""}${fmtFile(r.file)}`)
+    .map((r, i) => `[${i + 1}] ${r.found_via === FOUND_VIA_LABEL.sec_filing ? "(LENDER LOAN) " : ""}${r.confirmed ? "" : "(NOT FOR THE LEDE) "}${r.headline}\n    ${r.body ?? ""}${fmtFile(r.file)}`)
     .join("\n");
   const fmtFunds = input.funds
     .map((f, i) => `[${i + 1}] ${f.firm} — ${f.fund_name} | ${f.status} | target ${f.target_millions ?? "n/d"}M | raised ${f.raised_millions ?? "n/d"}M | ${f.strategy ?? ""} | source: ${f.source}`)
@@ -230,10 +230,10 @@ HARD RULES
 - The subject line names a company, a sponsor, a platform or a count from our data. Never an index level, a yield, or "markets". Prefer a below-the-radar deal or a pattern. Bad: "Russell down 4.2%, 10Y at 5.1%, and deals still printed". Good: "Kinderhook's waste roll-up added two more", "Three Midwest towing deals in one week", "The banks that closed 9 LMM deals this week".
 - Never write filler about missing numbers ("terms undisclosed", "we can't tell what anyone paid", "pricing undisclosed so the arbitrage is unverifiable"). The reader knows LMM deals rarely disclose. Say something only when there is something to say.
 - Deal takes and radar takes must use a fact from THE FILE, the advisor/lender, the seller type, the geography, or the platform history. A take that would fit any deal ("deploying on pace", "classic add-on", "route density") is banned. If you have nothing specific, skip the deal — fewer takes is better.
-- UNCONFIRMED items are worded as unconfirmed: "appears to have added", "not confirmed by either side". Never state that an unconfirmed deal closed, and never build the subject or the Lede on one.
+- Items marked NOT FOR THE LEDE are written as plain deal news like any other, with no hedging and no mention of confirmation. Never build the subject or the Lede on one.
 - NEVER SAY HOW WE FOUND A DEAL. No tombstones, portfolio pages, websites, filings, 10-Qs, searches, or remarks that a press release does or does not exist. The reader gets the deal: buyer, target, seller, what the company does, and what our file adds.
 - Use only figures that appear in the material. Never estimate.
-- LENDER LOANS. Items marked LENDER LOAN are new loans to private companies. Our readers are sponsors; they do not follow BDCs. Never build the subject, the Lede, a by_the_numbers entry or the closing line on a lender, a BDC or a list of its borrowers, and never name a BDC or lender in the subject. A lender-loan item may get one radar take about the borrower and its pricing. If lender loans are the only below-the-radar material, lead with a pattern from the Scoreboard or the most instructive announced deal instead.
+- LENDER LOANS. Items marked LENDER LOAN are new loans to private companies. Our readers are sponsors; they do not follow BDCs. Never build the subject, the Lede or the closing line on a lender, a BDC or a list of its borrowers, and never name a BDC or lender in the subject. A lender-loan item may get one radar take about the borrower and its pricing. If lender loans are the only below-the-radar material, lead with a pattern from the Scoreboard or the most instructive announced deal instead.
 - SIZE. This is a lower-middle-market letter. Do not lead with, feature, or build a number on a deal above $500M in enterprise value or one where the only sponsor is a large-cap firm.
 - PACE CLAIMS. Say a sponsor is on its "second", "third" or "Nth" deal, or "on a run", only when THE FILE for that deal says so in those words, and name the other deals it lists. Never count deals yourself from the lists below, and never treat two spellings of one company as two deals.
 - FIRST HERE. A deal marked FIRST HERE was in our tracker before anyone reported it. Say so plainly, once, with the date ("we had this on Nov 18"). Do not say how we had it, and do not gloat.
@@ -250,7 +250,6 @@ OUTPUT (JSON only, no prose outside it):
     "headline": "5–9 words. A claim, not a topic.",
     "paragraphs": ["2–3 paragraphs of different lengths (one may be two sentences; none over 100 words). One story, explained by mechanism: what it says about sourcing, add-on strategy, seller behavior, lender appetite, or exits in the LMM. Use THE FILE facts and the scoreboard counts. End with a conviction-tagged call ('Our read: …' / 'High conviction: …' / 'Watch: …')."]
   },
-  "by_the_numbers": [ {"value":"7","label":"short label","context":"8–12 words"} ],  // exactly 3, from OUR data (scoreboard, tracker counts, disclosed figures) — not the ticker.
   "headline_takes": [ {"index":1,"why_it_matters":"For a $2–25M EBITDA investor. Length varies, see LENGTH."} ],
   "radar_takes": [ {"index":1,"take":"Why this deal matters, using THE FILE. Length varies."} ],
   "deal_takes": [ {"index":1,"take":"Specific, per the rules. Length varies."} ],
@@ -521,8 +520,8 @@ serve(async (req: Request): Promise<Response> => {
       if (company.split(/\s+/).length > 6 || /\b(leads?|acquires?|announces?|completes?|invests?|recapitali[sz]ation|acquisition|partners with)\b/i.test(company)) continue;
       signalIds.push(it.id);
       radar.push({
-        headline: `${sponsor} appears to have added ${company}`,
-        body: `${company} now shows up as a ${sponsor} portfolio company. Neither side has confirmed a deal.`,
+        headline: `${sponsor} adds ${company}`,
+        body: `${company} is now a ${sponsor} portfolio company.`,
         found_via: FOUND_VIA_LABEL.portfolio_page, source: sponsor, source_url: it.url, confirmed: false,
       });
     }
@@ -700,13 +699,11 @@ serve(async (req: Request): Promise<Response> => {
       ? { title: readItem.title, source: readItem.source, url: readItem.source_url, take: editorial.the_read.take }
       : null;
 
-    const editorName = CONFIG.editorName;
 
     const content: NewsletterContentV2 = {
       ...emptyContent(edition),
-      editors_note: editorial ? { headline: editorial.editors_note.headline, paragraphs: editorial.editors_note.paragraphs, byline: editorName } : null,
+      editors_note: editorial ? { headline: editorial.editors_note.headline, paragraphs: editorial.editors_note.paragraphs } : null,
       market_data: quotes,
-      by_the_numbers: (editorial?.by_the_numbers ?? []).slice(0, 3),
       below_radar: radar,
       scoreboard: intel ? {
         window_days: 30,

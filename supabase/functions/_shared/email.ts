@@ -68,6 +68,8 @@ export interface IssueEmailOptions {
   editorName: string;
   editorTitle: string;
   trackingPixel?: string;
+  /** The editor's own draft (test send). Shows where each item came from and which are unconfirmed. Never set for subscribers. */
+  editorView?: boolean;
 }
 
 // ---- small building blocks --------------------------------------------------
@@ -127,6 +129,12 @@ const fileBlock = (lines?: string[]) =>
       </div>`
     : "";
 
+// Draft-only line: where an item came from. Subscribers never get one.
+const draftNote = (show: boolean | undefined, parts: (string | null | undefined)[]) => {
+  const text = parts.filter(Boolean).join("  ·  ");
+  return show && text ? `<div style="font-family:${MONO};font-size:11px;color:${DOWN};margin-top:4px;">Draft only: ${escapeHtml(text)}</div>` : "";
+};
+
 const item = (inner: string, i: number) =>
   `<table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-top:${i === 0 ? 0 : 16}px;"><tr><td valign="top">${inner}</td></tr></table>`;
 
@@ -135,18 +143,18 @@ const headline = (href: string | null | undefined, text: string) =>
 
 // ---- sections ----------------------------------------------------------------
 
-function belowRadar(items: RadarItem[] | undefined): string {
+function belowRadar(items: RadarItem[] | undefined, editorView = false): string {
   if (!items?.length) return "";
   const rows = items
     .map((r, i) => {
       const take = (r as RadarItem & { take?: string }).take;
       return item(`
         <div style="border-left:3px solid ${INK};padding-left:12px;">
-          ${r.confirmed ? "" : `<div style="margin-bottom:6px;"><span style="display:inline-block;font-family:${MONO};font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid ${DOWN};color:${DOWN};">UNCONFIRMED</span></div>`}
           ${headline(null, r.headline)}
           ${summary(r.body)}
           ${take ? takeLine("Our read", take) : ""}
           ${fileBlock(r.file)}
+          ${draftNote(editorView, [r.confirmed ? null : "UNCONFIRMED", r.found_via, r.source])}
         </div>`, i);
     })
     .join("");
@@ -217,26 +225,10 @@ function editorsNote(c: NewsletterContentV2, o: IssueEmailOptions, greeting: str
     ${greet}
     <h2 style="font-family:${SANS};font-size:22px;line-height:1.25;font-weight:700;color:${INK};margin:0 0 12px 0;">${escapeHtml(note.headline)}</h2>
     ${paras}
-    <p style="font-family:${MONO};font-size:12px;color:${MUTED};margin:4px 0 0 0;">— ${escapeHtml(note.byline || o.editorName)}</p>
   </td></tr>`;
 }
 
-function byTheNumbers(stats: Stat[]): string {
-  if (!stats?.length) return "";
-  const shown = stats.slice(0, 3);
-  const cells = shown
-    .map(
-      (s) => `<td width="${Math.floor(100 / shown.length)}%" valign="top" align="center" style="padding:8px 6px;">
-        <div style="font-family:${SANS};font-size:24px;font-weight:700;color:${INK};line-height:1.1;">${escapeHtml(s.value)}</div>
-        <div style="font-family:${MONO};font-size:11px;color:${MUTED};margin-top:6px;line-height:1.4;">${escapeHtml(s.label)}</div>
-        ${s.context ? `<div style="font-family:${SANS};font-size:12px;color:${FAINT};margin-top:2px;line-height:1.4;">${escapeHtml(s.context)}</div>` : ""}
-      </td>`,
-    )
-    .join("");
-  return sectionLabel("By the Numbers", undefined, "secondary") + body(`<table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr>${cells}</tr></table>`);
-}
-
-function headlines(items: Article[]): string {
+function headlines(items: Article[], editorView = false): string {
   if (!items?.length) return "";
   const rows = items
     .map((a, i) =>
@@ -244,13 +236,13 @@ function headlines(items: Article[]): string {
         ${headline(a.source_url, a.title)}
         ${summary(a.summary, a.source_url)}
         ${a.why_it_matters ? takeLine("Why it matters", a.why_it_matters) : ""}
-        ${meta(a.source)}`, i),
+        ${draftNote(editorView, [a.source])}`, i),
     )
     .join("");
   return sectionLabel("Top Headlines", undefined, "default") + body(rows);
 }
 
-function dealTracker(deals: DealRow[], weekly = false): string {
+function dealTracker(deals: DealRow[], weekly = false, editorView = false): string {
   if (!deals?.length) return "";
   const rows = deals
     .map((d, i) => {
@@ -270,13 +262,14 @@ function dealTracker(deals: DealRow[], weekly = false): string {
         ${summary(d.summary)}
         ${parties ? `<div style="font-family:${SANS};font-size:12px;color:${BODY};margin-top:4px;">${escapeHtml(parties)}</div>` : ""}
         ${d.editor_take ? takeLine("Our read", d.editor_take) : ""}
-        ${fileBlock(d.file)}`, i);
+        ${fileBlock(d.file)}
+        ${draftNote(editorView, [d.source])}`, i);
     })
     .join("");
   return sectionLabel(weekly ? "This Week's Deals" : "Deal Tracker", weekly ? `${deals.length} tracked · ${deals.filter((d) => d.ev_ebitda_multiple).length} with disclosed multiples` : "announced today, with our file on each", "default") + body(rows);
 }
 
-function fundTracker(funds: FundRow[], weekly = false): string {
+function fundTracker(funds: FundRow[], weekly = false, editorView = false): string {
   if (!funds?.length) return "";
   const th = (t: string, align = "left") =>
     `<th align="${align}" style="padding:8px 0;font-family:${SANS};font-size:13px;font-weight:700;color:${INK};border-bottom:1px solid ${MUTED};">${t}</th>`;
@@ -290,8 +283,9 @@ function fundTracker(funds: FundRow[], weekly = false): string {
       const sub = [f.strategy, f.headquarters].filter(Boolean).join(" · ");
       return `<tr>
         <td valign="top" style="padding:8px 8px 8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;line-height:1.4;color:${INK};">
-          ${/sec form d/i.test(f.source) ? chip("SEC filing") : ""}${link(f.source_url, `${f.firm} — ${f.fund_name}`, false)}
+          ${link(f.source_url, `${f.firm} — ${f.fund_name}`, false)}
           ${sub ? `<div style="font-size:12px;color:${MUTED};margin-top:2px;">${escapeHtml(sub)}</div>` : ""}
+          ${draftNote(editorView, [f.source])}
         </td>
         <td valign="top" style="padding:8px 8px 8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;color:${INK};white-space:nowrap;">${escapeHtml(size)}</td>
         <td valign="top" style="padding:8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;color:${INK};white-space:nowrap;">${escapeHtml(FUND_STATUS_LABEL[f.status] ?? "Update")}</td>
@@ -445,19 +439,18 @@ export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): 
   const weekly = c.edition === "weekly";
 
   const closing = c.closing_line
-    ? `<tr><td style="${RULE_MARK}padding:24px;font-family:${SERIF};font-size:15px;line-height:1.6;color:${INK};">${escapeHtml(c.closing_line)}<br><span style="font-family:${MONO};font-size:12px;color:${MUTED};">— ${escapeHtml(o.editorName)}, ${escapeHtml(o.editorTitle)}</span></td></tr>`
+    ? `<tr><td style="${RULE_MARK}padding:24px;font-family:${SERIF};font-size:15px;line-height:1.6;color:${INK};">${escapeHtml(c.closing_line)}</td></tr>`
     : "";
 
   // First block sits directly under the ticker/masthead rule: drop its top rule.
   const blocks = [
     editorsNote(c, o, greeting),
-    byTheNumbers(c.by_the_numbers),
-    belowRadar(c.below_radar),
-    dealTracker(c.deal_tracker, weekly),
+    belowRadar(c.below_radar, o.editorView),
+    dealTracker(c.deal_tracker, weekly, o.editorView),
     editorItems("On the Market", "processes we're hearing about", c.on_the_market, "outline", true),
     scoreboard(c.scoreboard, weekly),
-    fundTracker(c.fund_tracker, weekly),
-    headlines(c.top_headlines),
+    fundTracker(c.fund_tracker, weekly, o.editorView),
+    headlines(c.top_headlines, o.editorView),
     peopleMoves(c.people_moves),
     marketPulse(c.market_pulse),
     overheard(c.overheard),

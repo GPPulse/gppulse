@@ -34,7 +34,7 @@ const HOW = [
 ];
 const SECTIONS = [
   ["The Lede", "A short opinion from the editor on the one thing that mattered, tagged with how much conviction is behind it."],
-  ["Below the Radar", "Deals you won't read anywhere else. One we have not been able to confirm is marked unconfirmed and never printed as closed."],
+  ["Below the Radar", "Deals you won't read anywhere else."],
   ["Deal Tracker", "Announced platforms, add-ons, exits and recaps, with sponsor, target, sector and state. Enterprise value, EBITDA and multiple appear only when a party disclosed them."],
   ["Funds", "Sub-$1B funds in market, at first close and at final close, with targets and amounts raised as disclosed."],
   ["People", "Promotions and moves at lower middle market firms, from Senior Associate to Partner."],
@@ -142,22 +142,20 @@ export function issueMain(n) {
   const c = n.content && typeof n.content === "object" ? n.content : {};
   const arr = (k) => (Array.isArray(c[k]) ? c[k] : []);
   const items = (title, list) => (list.length ? `<h2>${title}</h2><ul>${list.map((i) => `<li><strong>${esc(i.headline)}</strong>${i.body ? `<br>${esc(i.body)}` : ""}${i.attribution ? ` <span class="m">${esc(i.attribution)}</span>` : ""}${safeUrl(i.url) ? ` ${link(i.url, "Link")}` : ""}</li>`).join("")}</ul>` : "");
-  const heads = (title, list, label) => (list.length ? `<h2>${title}</h2><ul>${list.map((a) => `<li><strong>${esc(a.title)}</strong>${a.summary ? `<br>${esc(a.summary)}` : ""}${a.why_it_matters ? `<br><em>${label}:</em> ${esc(a.why_it_matters)}` : ""}${src(a.source, a.source_url)}</li>`).join("")}</ul>` : "");
+  const heads = (title, list, label) => (list.length ? `<h2>${title}</h2><ul>${list.map((a) => `<li><strong>${esc(a.title)}</strong>${a.summary ? `<br>${esc(a.summary)}` : ""}${a.why_it_matters ? `<br><em>${label}:</em> ${esc(a.why_it_matters)}` : ""}${safeUrl(a.source_url) ? ` ${link(a.source_url, "Link")}` : ""}</li>`).join("")}</ul>` : "");
   const note = c.editors_note;
   const market = arr("market_data");
   const parts = [
     `<p class="k">Issue #${esc(n.issue_number)} · ${esc(longDate(n.sent_at))}${n.edition === "weekly" ? " · Friday edition" : ""}</p>`,
     `<h1>${esc(n.subject)}</h1>`,
     n.preheader ? `<p>${esc(n.preheader)}</p>` : "",
-    `<p class="m">By ${esc(note?.byline || EDITOR.name)}, The GP Pulse</p>`,
     market.length ? `<p class="m">${market.map((q) => `${esc(q.name)} ${q.unit === "percent" ? `${Number(q.price).toFixed(2)}%` : Number(q.price).toLocaleString("en-US", { maximumFractionDigits: 2 })}${q.unit === "percent" ? "" : ` (${q.changePercent > 0 ? "+" : ""}${Number(q.changePercent).toFixed(2)}%)`}`).join(" · ")}</p>` : "",
     note ? `<h2>The Lede: ${esc(note.headline)}</h2>${(note.paragraphs ?? []).map((p) => `<p>${esc(p)}</p>`).join("")}` : "",
-    arr("by_the_numbers").length ? `<h2>By the numbers</h2><ul>${arr("by_the_numbers").map((s) => `<li><strong>${esc(s.value)}</strong> ${esc(s.label)}${s.context ? `. <span class="m">${esc(s.context)}</span>` : ""}</li>`).join("")}</ul>` : "",
-    arr("below_radar").length ? `<h2>Below the Radar</h2><p class="m">Deals you won't read anywhere else.</p><ul>${arr("below_radar").map((r) => `<li><strong>${esc(r.headline)}</strong>${r.confirmed === false ? ` <span class="m">(unconfirmed)</span>` : ""}${r.body ? `<br>${esc(r.body)}` : ""}${r.take && r.take !== r.body ? `<br><em>Our read:</em> ${esc(r.take)}` : ""}</li>`).join("")}</ul>` : "",
+    arr("below_radar").length ? `<h2>Below the Radar</h2><p class="m">Deals you won't read anywhere else.</p><ul>${arr("below_radar").map((r) => `<li><strong>${esc(r.headline)}</strong>${r.body ? `<br>${esc(r.body)}` : ""}${r.take && r.take !== r.body ? `<br><em>Our read:</em> ${esc(r.take)}` : ""}</li>`).join("")}</ul>` : "",
     arr("weekend_reads").length ? `<h2>Weekend Reading</h2><ol>${arr("weekend_reads").map((r) => `<li><strong><a href="${esc(r.url)}" rel="noopener">${esc(r.title)}</a></strong> <span class="m">(${esc(r.publisher)})</span><br>${esc(r.note)}</li>`).join("")}</ol>` : "",
     heads("Headlines", arr("top_headlines"), "Why it matters"),
     arr("deal_tracker").length ? `<h2>Deal Tracker</h2><ul>${arr("deal_tracker").map(dealLine).join("")}</ul>` : "",
-    arr("fund_tracker").length ? `<h2>Funds</h2><ul>${arr("fund_tracker").map((f) => `<li><strong>${esc(f.firm)}</strong>, ${esc(f.fund_name)} <span class="m">(${[FUND_STATUS[f.status] ?? "Update", f.raised_millions != null ? `raised ${fmtMillions(f.raised_millions)}` : "", f.target_millions != null ? `target ${fmtMillions(f.target_millions)}` : "", f.headquarters].filter(Boolean).map(esc).join(" · ")})</span>${f.summary ? `<br>${esc(f.summary)}` : ""}${src(f.source, f.source_url)}</li>`).join("")}</ul>` : "",
+    arr("fund_tracker").length ? `<h2>Funds</h2><ul>${arr("fund_tracker").map((f) => `<li><strong>${esc(f.firm)}</strong>, ${esc(f.fund_name)} <span class="m">(${[FUND_STATUS[f.status] ?? "Update", f.raised_millions != null ? `raised ${fmtMillions(f.raised_millions)}` : "", f.target_millions != null ? `target ${fmtMillions(f.target_millions)}` : "", f.headquarters].filter(Boolean).map(esc).join(" · ")})</span>${f.summary ? `<br>${esc(f.summary)}` : ""}</li>`).join("")}</ul>` : "",
     heads("People", arr("people_moves"), "Why it matters"),
     items("On the market", arr("on_the_market")),
     heads("Macro &amp; credit", arr("market_pulse"), "For the LMM"),
@@ -191,7 +189,7 @@ async function issue(slug) {
         "@context": CTX, "@type": "NewsArticle", "@id": `${SITE.url}${path}#article`, mainEntityOfPage: `${SITE.url}${path}`,
         headline: String(n.subject).slice(0, 110), description, image: [SITE.image],
         datePublished: n.sent_at, dateModified: n.updated_at ?? n.sent_at,
-        author: [editorLd], publisher: { "@id": `${SITE.url}/#org`, "@type": "NewsMediaOrganization", name: SITE.name, logo: { "@type": "ImageObject", url: SITE.image } },
+        author: [{ "@id": `${SITE.url}/#org`, "@type": "NewsMediaOrganization", name: SITE.name }], publisher: { "@id": `${SITE.url}/#org`, "@type": "NewsMediaOrganization", name: SITE.name, logo: { "@type": "ImageObject", url: SITE.image } },
         isAccessibleForFree: true, inLanguage: "en-US", articleSection: "Private equity",
         isPartOf: { "@id": `${SITE.url}/#newsletter`, "@type": "Periodical", name: SITE.name },
         ...(names.length ? { mentions: names.map((x) => ({ "@type": "Organization", name: x })) } : {}),

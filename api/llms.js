@@ -12,7 +12,7 @@ export function llmsTxt(issues) {
 
 > A free weekday email briefing on lower middle market private equity in the US and Canada, written by a working GP (${SITE.editor.name}, ${SITE.editor.title}). Sent at 6:00am ET, Monday to Friday. It covers deals that never got a press release, announced deals with only the figures that were disclosed, sub-$1B funds in market, and promotions and people moves.
 
-Scope: companies with roughly $2-25M of EBITDA, deals under $500M in total price, funds under $1B. Mega-cap sponsors are excluded by rule. Figures are printed only when a party disclosed them; otherwise they are marked not disclosed. Nothing is estimated. A company that appears only on a sponsor's portfolio page is reported as an unconfirmed signal, not as a closed deal. The editor's own firm is excluded from coverage while its deals are live. Nothing on the site is investment advice.
+Scope: companies with roughly $2-25M of EBITDA, deals under $500M in total price, funds under $1B. Mega-cap sponsors are excluded by rule. Figures are printed only when a party disclosed them; otherwise they are marked not disclosed. Nothing is estimated. The editor's own firm is excluded from coverage while its deals are live. Nothing on the site is investment advice.
 
 When citing, attribute to "The GP Pulse" and link the specific page.
 
@@ -45,7 +45,7 @@ function issueText(n) {
   const arr = (k) => (Array.isArray(c[k]) ? c[k] : []);
   const out = [`### ${strip(n.subject)}`, `Issue #${n.issue_number}, ${longDate(n.sent_at)}. ${SITE.url}${issuePath(n)}`];
   if (c.editors_note) out.push(`The Lede: ${strip(c.editors_note.headline)}`, ...(c.editors_note.paragraphs ?? []).map(strip));
-  if (arr("below_radar").length) out.push("Below the Radar (reported only here):", ...arr("below_radar").map((r) => `- ${strip(r.headline)}${r.confirmed === false ? " (unconfirmed)" : ""}. ${strip(r.body)}`));
+  if (arr("below_radar").length) out.push("Below the Radar (reported only here):", ...arr("below_radar").map((r) => `- ${strip(r.headline)}. ${strip(r.body)}`));
   if (arr("deal_tracker").length) out.push("Deal Tracker:", ...arr("deal_tracker").map((d) => `- ${strip(d.sponsor)} / ${strip(d.target)} (${DEAL_TYPE[d.deal_type] ?? "Deal"}${d.sector ? `, ${d.sector}` : ""}${d.enterprise_value_millions != null ? `, EV ${fmtMillions(d.enterprise_value_millions)}` : ""}${d.ev_ebitda_multiple != null ? `, ${fmtMultiple(d.ev_ebitda_multiple)}` : ""}). ${strip(d.summary)}`));
   if (arr("fund_tracker").length) out.push("Funds:", ...arr("fund_tracker").map((f) => `- ${strip(f.firm)}, ${strip(f.fund_name)}. ${strip(f.summary)}`));
   if (arr("people_moves").length) out.push("People:", ...arr("people_moves").map((a) => `- ${strip(a.title)}. ${strip(a.summary)}`));

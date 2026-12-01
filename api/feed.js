@@ -11,7 +11,7 @@ export function feedXml(issues) {
     const url = SITE.url + issuePath(n);
     const lede = n.content?.editors_note;
     const body = [n.preheader ? `<p>${x(n.preheader)}</p>` : "", lede ? `<h3>${x(lede.headline)}</h3>${(lede.paragraphs ?? []).map((p) => `<p>${x(p)}</p>`).join("")}` : "", `<p><a href="${x(url)}">Read the full issue: deals, funds and people moves</a></p>`].join("");
-    return `<item><title>${x(n.subject)}</title><link>${x(url)}</link><guid isPermaLink="true">${x(url)}</guid><pubDate>${new Date(n.sent_at).toUTCString()}</pubDate><dc:creator>${x(lede?.byline || SITE.editor.name)}</dc:creator><description>${x(n.preheader || lede?.paragraphs?.[0] || "")}</description><content:encoded>${cdata(body)}</content:encoded></item>`;
+    return `<item><title>${x(n.subject)}</title><link>${x(url)}</link><guid isPermaLink="true">${x(url)}</guid><pubDate>${new Date(n.sent_at).toUTCString()}</pubDate><dc:creator>${x(SITE.name)}</dc:creator><description>${x(n.preheader || lede?.paragraphs?.[0] || "")}</description><content:encoded>${cdata(body)}</content:encoded></item>`;
   });
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">

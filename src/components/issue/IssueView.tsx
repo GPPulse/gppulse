@@ -11,9 +11,7 @@ import {
   NewsletterContentV2,
   RadarItem,
   Scoreboard,
-  Stat,
 } from "@/lib/newsletter-content";
-import { SITE } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 // Web rendering of an issue. Mirrors the email sections one-for-one so what the
@@ -74,7 +72,6 @@ function BelowRadar({ items }: { items?: RadarItem[] }) {
           const take = (r as RadarItem & { take?: string }).take;
           return (
             <div key={i} className="py-3.5 first:pt-0">
-              {!r.confirmed && <div className="mb-1.5"><Chip>Unconfirmed</Chip></div>}
               <p className="text-[15.5px] leading-snug font-medium">{r.headline}</p>
               {r.body && <p className="text-sm text-foreground/80 leading-relaxed mt-1">{r.body}</p>}
               {take && <Take label="Our read">{take}</Take>}
@@ -135,24 +132,6 @@ function Ticker({ quotes }: { quotes: MarketQuote[] }) {
   );
 }
 
-function Numbers({ stats }: { stats: Stat[] }) {
-  if (!stats?.length) return null;
-  return (
-    <section className="px-6 md:px-8">
-      <Label>By the numbers</Label>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pb-2">
-        {stats.slice(0, 3).map((s, i) => (
-          <div key={i}>
-            <p className="text-4xl font-extrabold tracking-tight leading-none">{s.value}</p>
-            <p className="font-bold text-sm mt-2">{s.label}</p>
-            {s.context && <p className="text-xs text-muted-foreground mt-0.5 leading-snug">{s.context}</p>}
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
 function Headlines({ items, title = "The headlines", takeLabel = "Why it matters" }: { items: Article[]; title?: string; takeLabel?: string }) {
   if (!items?.length) return null;
   return (
@@ -166,7 +145,6 @@ function Headlines({ items, title = "The headlines", takeLabel = "Why it matters
               <p className="text-base leading-snug"><Ext href={a.source_url}>{a.title}</Ext></p>
               {a.summary && <p className="text-sm text-foreground/80 leading-relaxed mt-1">{a.summary}</p>}
               {a.why_it_matters && <Take label={takeLabel}>{a.why_it_matters}</Take>}
-              <p className="font-mono text-[10px] text-muted-foreground mt-1.5">{a.source}</p>
             </div>
           </li>
         ))}
@@ -223,7 +201,7 @@ function Funds({ funds, weekly }: { funds: FundRow[]; weekly?: boolean }) {
             return (
               <tr key={f.id ?? i}>
                 <td className="py-2.5 pr-4 align-top">
-                  {/sec form d/i.test(f.source) && <Chip>SEC filing</Chip>}<Ext href={f.source_url}>{f.firm} — {f.fund_name}</Ext>
+                  <Ext href={f.source_url}>{f.firm} — {f.fund_name}</Ext>
                   <p className="text-xs text-foreground/80 mt-0.5">{[f.strategy, f.headquarters].filter(Boolean).join(" · ")}</p>
                 </td>
                 <td className="py-2.5 text-right align-top whitespace-nowrap">
@@ -302,10 +280,8 @@ export function IssueView({ content: c, issueNumber, date, className, compact }:
                 <p key={i} className="font-serif text-[17px] leading-relaxed">{p}</p>
               ))}
             </div>
-            <p className="text-sm text-muted-foreground mt-3">— {c.editors_note.byline ?? SITE.editor.name}</p>
           </section>
         )}
-        <Numbers stats={c.by_the_numbers} />
         <BelowRadar items={c.below_radar} />
         <Deals deals={c.deal_tracker} weekly={c.edition === "weekly"} />
         <Items title="On the market" sub="processes we're hearing about" items={c.on_the_market} boxed />
@@ -344,7 +320,6 @@ export function IssueView({ content: c, issueNumber, date, className, compact }:
         {c.closing_line && (
           <section className="px-6 md:px-8">
             <p className="font-serif text-[15px] leading-relaxed">{c.closing_line}</p>
-            <p className="text-sm text-muted-foreground mt-1">— {SITE.editor.name}, {SITE.editor.title}</p>
           </section>
         )}
       </div>

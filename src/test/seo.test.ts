@@ -86,11 +86,13 @@ describe("page HTML for search engines and AI assistants", () => {
     expect(status).toBe(200);
     const article = jsonld(html).find((x) => x["@type"] === "NewsArticle");
     expect(article.datePublished).toBe("2026-11-24T10:51:00Z");
-    expect(article.author[0].name).toBe("Carl Schlotman");
+    expect(article.author[0].name).toBe("The GP Pulse");
+    expect(html).not.toContain("By Carl Schlotman");
+    expect(html).not.toContain("By the numbers");
     expect(html).toContain('<meta property="og:type" content="article">');
     expect(html).toContain('<meta property="og:title" content="Falfurrias\'s second deal &amp; a &quot;quiet&quot; one &lt;b&gt;">');
     expect(html).toContain("Falfurrias doubled up, and did it quietly");
-    expect(html).toContain("(unconfirmed)");
+    expect(html).not.toContain("(unconfirmed)");
     expect(html).not.toContain("Portfolio page");
     expect(html).toContain("EV $120M, EBITDA $15M, 8.0x EV/EBITDA");
     expect(html).toContain("Three portfolio pages changed");
