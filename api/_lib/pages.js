@@ -1,7 +1,7 @@
 // What each public page says, as HTML and structured data. See core.js for why.
 
 import { cleanDeals, crumbs, deadline, DEAL_TYPE, esc, fmtMillions, fmtMultiple, FUND_STATUS, ISSUE_LIST, issuePath, longDate, ORG, rankSponsors, safeUrl, sb, shortDate, SITE } from "./core.js";
-import { EDITOR, FAQS, PRINCIPLES, TITLES } from "./copy.js";
+import { EDITOR_BIO, FAQS, PRINCIPLES, TITLES } from "./copy.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SLUG = /^[a-z0-9-]{1,80}$/i;
@@ -43,7 +43,6 @@ const SECTIONS = [
 ];
 const faqHtml = () => FAQS.map((f) => `<h3>${esc(f.q)}</h3><p>${esc(f.a)}</p>`).join("");
 const faqLd = (path) => ({ "@context": CTX, "@type": "FAQPage", "@id": `${SITE.url}${path}#faq`, mainEntity: FAQS.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) });
-const editorLd = { "@type": "Person", "@id": `${SITE.url}/about#editor`, name: EDITOR.name, jobTitle: EDITOR.title, url: `${SITE.url}/about`, worksFor: { "@type": "Organization", name: "Eaglehead Capital Management" } };
 
 // ---------------------------------------------------------------------------------------------
 
@@ -52,7 +51,7 @@ async function home() {
   const main = `
 <h1>${esc(SITE.tagline)}</h1>
 <p>The GP Pulse is a free weekday email briefing for lower middle market private equity. It covers the $2–25M EBITDA deals that never get a press release, the sub-$1B funds in market, who moved where, and the credit numbers that change your leverage math. Ten minutes, before the open.</p>
-<ul><li>1,500+ sponsors watched daily</li><li>Sent weekdays at 6:00am ET</li><li>Written by a GP: ${esc(EDITOR.name)}, ${esc(EDITOR.title)}</li><li>Free</li></ul>
+<ul><li>1,500+ sponsors watched daily</li><li>Sent weekdays at 6:00am ET</li><li>Written by a working GP</li><li>Free</li></ul>
 <p><a href="/#subscribe"><strong>Get tomorrow's issue</strong></a></p>
 ${issues.length ? `<h2>Latest issues</h2>${issueList(issues)}<p><a href="/archive">Every issue, archived</a></p>` : ""}
 <h2>What is in an issue</h2>
@@ -84,7 +83,7 @@ ${faqHtml()}`;
     jsonld: [
       { "@context": CTX, ...ORG },
       { "@context": CTX, "@type": "WebSite", "@id": `${SITE.url}/#website`, url: SITE.url, name: SITE.name, alternateName: ["GP Pulse", "thegppulse.com"], description: SITE.description, publisher: { "@id": `${SITE.url}/#org` }, inLanguage: "en-US" },
-      { "@context": CTX, "@type": "Periodical", "@id": `${SITE.url}/#newsletter`, name: SITE.name, url: SITE.url, description: SITE.description, publisher: { "@id": `${SITE.url}/#org` }, editor: editorLd, isAccessibleForFree: true, inLanguage: "en-US", about: ["Private equity", "Lower middle market", "Mergers and acquisitions", "Private credit"], audience: { "@type": "Audience", audienceType: "Private equity investors, independent sponsors, lenders and investment bankers" } },
+      { "@context": CTX, "@type": "Periodical", "@id": `${SITE.url}/#newsletter`, name: SITE.name, url: SITE.url, description: SITE.description, publisher: { "@id": `${SITE.url}/#org` }, isAccessibleForFree: true, inLanguage: "en-US", about: ["Private equity", "Lower middle market", "Mergers and acquisitions", "Private credit"], audience: { "@type": "Audience", audienceType: "Private equity investors, independent sponsors, lenders and investment bankers" } },
       faqLd("/"),
     ],
     cache: 300,
@@ -92,12 +91,12 @@ ${faqHtml()}`;
 }
 
 async function about() {
-  const d = "Who writes The GP Pulse, what it covers, how each issue is made, and its rules on figures and conflicts of interest.";
+  const d = "What The GP Pulse covers, how each issue is made, and its rules on figures and conflicts of interest.";
   const main = `
 <p class="k">About</p>
 <h1>A briefing for the part of private equity that does most of the deals and gets the least coverage.</h1>
 <p>Most of private equity by deal count happens below $100M of enterprise value. Most of the coverage doesn't. The trades follow the funds with PR teams; the wires print whatever lands on them. If you run a fund under $1B and buy $2–25M EBITDA companies, the news about your market is scattered across nine hundred firm newsrooms and a dozen regional bankers' inboxes.</p>
-<p>The GP Pulse gathers it every night, throws out everything that isn't lower middle market, extracts the deals and funds into a table with only the figures that were disclosed, and puts it in front of an editor who has done this for a living. He writes a short opinion on the one thing that matters, cuts what doesn't belong, and it sends at six.</p>
+<p>The GP Pulse gathers it every night, throws out everything that isn't lower middle market, extracts the deals and funds into a table with only the figures that were disclosed, and puts it in front of an editor who does this for a living. The editor writes a short opinion on the one thing that matters, cuts what doesn't belong, and it sends at six.</p>
 <p>It is free, it is weekdays only, and it does not take money for placement.</p>
 <h2>Rules</h2>
 <dl>
@@ -105,15 +104,15 @@ async function about() {
 <dt><strong>Figures</strong></dt><dd>Disclosed only. Undisclosed is marked undisclosed. No estimates, no "sources say."</dd>
 <dt><strong>Conflicts</strong></dt><dd>The editor's firm and its live processes are excluded from coverage. Nothing here is investment advice.</dd>
 </dl>
-<h2>The editor</h2>
-<p><strong>${esc(EDITOR.name)}</strong>, ${esc(EDITOR.title)}. Carl is a partner at a lower middle market private equity firm with offices in Savannah and Austin. He writes The GP Pulse because the briefing he wanted (deals with the terms actually disclosed, funds under $1B, no mega-cap noise) didn't exist.</p>
+<h2>Who writes it</h2>
+<p>${esc(EDITOR_BIO)}</p>
 <h2>How an issue gets made</h2>
 <ol>${HOW.map(([t, x]) => `<li><strong>${t}.</strong> ${x}</li>`).join("")}</ol>
 <h2>Questions</h2>
 ${faqHtml()}`;
   return {
     path: "/about", title: TITLES["/about"], description: d, main,
-    jsonld: [webPage("AboutPage", "/about", "About The GP Pulse", d, { mainEntity: { "@id": `${SITE.url}/#org` } }), { "@context": CTX, ...editorLd }, faqLd("/about"), crumbs([["Home", "/"], ["About", "/about"]])],
+    jsonld: [webPage("AboutPage", "/about", "About The GP Pulse", d, { mainEntity: { "@id": `${SITE.url}/#org` } }), faqLd("/about"), crumbs([["Home", "/"], ["About", "/about"]])],
     cache: 3600,
   };
 }
@@ -294,7 +293,7 @@ const ROUTES = {
   "/": home, "/about": about, "/archive": archive, "/deals": deals, "/sponsors": sponsors, "/comps": comps, "/funds": funds, "/people-moves": people, "/pricing": pricing,
   "/deal-stats": simple("/deal-stats", TITLES["/deal-stats"], "Weekly charts of lower middle market private equity deal volume, sector trends, deal types and disclosed valuation multiples, built from The GP Pulse tracker.", `<p class="k">Index</p><h1>Weekly deal stats</h1><p>Charts tracking lower middle market deal volume, sector trends, the mix of platforms and add-ons, fund activity and disclosed valuation multiples, built from the deals and funds in our tracker. The table behind them is on <a href="/deals">Deals</a>; medians are on <a href="/comps">Comps</a>.</p>`),
   "/tip": simple("/tip", TITLES["/tip"], "Send The GP Pulse a deal, a process or a number. Off the record, attributed by role only, and read by an editor before anything runs.", `<p class="k">Send a tip</p><h1>Seen a process? Heard a number? Tell the room.</h1><p>Everything here is off the record. We print it attributed by role only ("per a Southeast M&amp;A banker") unless you ask for credit. An editor reads every submission before anything runs, and nothing identifying a live, confidential process gets published without the sender's say-so.</p><p>The form needs JavaScript. You can also reply to any issue.</p>`),
-  "/referrals": simple("/referrals", TITLES["/referrals"], "Share The GP Pulse and earn access to the searchable deal database, the quarterly multiples report and a subscriber call with the editor.", `<p class="k">Referrals</p><h1>Referral program</h1><p>Share The GP Pulse with people who work in the lower middle market.</p><ul><li><strong>3 referrals:</strong> searchable LMM deal database</li><li><strong>10 referrals:</strong> quarterly LMM multiples and terms report</li><li><strong>25 referrals:</strong> quarterly subscriber call with the editor</li><li><strong>50 referrals:</strong> permanent founding-member credit</li></ul><p>Subscribe and you get your own referral link to send to people in your network.</p>`),
+  "/referrals": simple("/referrals", TITLES["/referrals"], "Share The GP Pulse and earn access to the searchable deal database, the quarterly multiples report and a first look at new data products.", `<p class="k">Referrals</p><h1>Referral program</h1><p>Share The GP Pulse with people who work in the lower middle market.</p><ul><li><strong>3 referrals:</strong> searchable LMM deal database</li><li><strong>10 referrals:</strong> quarterly LMM multiples and terms report</li><li><strong>25 referrals:</strong> quarterly subscriber call with the editor</li><li><strong>50 referrals:</strong> permanent founding-member credit</li></ul><p>Subscribe and you get your own referral link to send to people in your network.</p>`),
   "/privacy": simple("/privacy", TITLES["/privacy"], "How The GP Pulse handles subscriber data: what is collected, what it is used for, and how to leave.", `<p class="k">Privacy</p><h1>Short, because there isn't much to say.</h1><p>We collect your email address when you subscribe and, if you tell us, your first name, firm, role and sector interests. Our email provider reports whether an issue was opened and which links were clicked. We use all of it to send The GP Pulse and any sector deal alerts you opted into. We don't sell, rent or share subscriber data with anyone, and the site carries no advertising trackers or third-party analytics scripts. Every issue has a one-click unsubscribe link.</p>`),
 };
 
