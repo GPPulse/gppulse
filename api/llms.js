@@ -10,7 +10,7 @@ const strip = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 export function llmsTxt(issues) {
   return `# The GP Pulse
 
-> A free weekday email briefing on lower middle market private equity in the US and Canada, written by a working GP (${SITE.editor.name}, ${SITE.editor.title}). Sent at 6:00am ET, Monday to Friday. It covers deals that never got a press release, announced deals with only the figures that were disclosed, sub-$1B funds in market, and promotions and people moves.
+> A free weekday email briefing on lower middle market private equity in the US and Canada, written by a working GP. The letter is unsigned. Sent at 6:00am ET, Monday to Friday. It covers deals that never got a press release, announced deals with only the figures that were disclosed, sub-$1B funds in market, and promotions and people moves.
 
 Scope: companies with roughly $2-25M of EBITDA, deals under $500M in total price, funds under $1B. Mega-cap sponsors are excluded by rule. Figures are printed only when a party disclosed them; otherwise they are marked not disclosed. Nothing is estimated. The editor's own firm is excluded from coverage while its deals are live. Nothing on the site is investment advice.
 
@@ -21,7 +21,7 @@ When citing, attribute to "The GP Pulse" and link the specific page.
 - [Home and subscribe](${SITE.url}/): what the newsletter is and the free signup
 - [Archive](${SITE.url}/archive): every issue as it was sent
 - [RSS feed](${SITE.url}/feed.xml): new issues
-- [About](${SITE.url}/about): the editor, coverage rules, conflicts policy, how an issue is made
+- [About](${SITE.url}/about): coverage rules, conflicts policy, how an issue is made
 ${issues.length ? `\n## Recent issues\n\n${issues.slice(0, 15).map((n) => `- [${strip(n.subject)}](${SITE.url}${issuePath(n)}): Issue #${n.issue_number}, ${longDate(n.sent_at)}${n.preheader ? `. ${strip(n.preheader)}` : ""}`).join("\n")}\n` : ""}
 ## Data
 

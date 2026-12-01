@@ -33,7 +33,7 @@ export const Footer = () => {
               <Link to="/referrals" className="hover:text-foreground">Referrals</Link>
               <Link to="/about" className="hover:text-foreground">About</Link>
               <Link to="/privacy" className="hover:text-foreground">Privacy</Link>
-              <Link to="/admin" className="hover:text-foreground opacity-40 hover:opacity-100">Editor</Link>
+              <Link to="/admin" className="hover:text-foreground opacity-40 hover:opacity-100">Sign in</Link>
             </nav>
             <p className="text-sm text-muted-foreground">© {new Date().getFullYear()} The GP Pulse</p>
           </div>
