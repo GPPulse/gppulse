@@ -19,6 +19,9 @@ import { CONFIG } from "../_shared/config.ts";
 //        process-content · generate-newsletter · generate-gp-index · send-newsletter · send-deal-alerts ·
 //        social-generate · social-post
 
+/** Auto-send never mails a draft older than this. The evening build to the morning send is about 13 hours. */
+const MAX_DRAFT_AGE_HOURS = 20;
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-pipeline-secret",
@@ -57,9 +60,15 @@ serve(async (req: Request): Promise<Response> => {
 
   /** Find the issue the morning send should go out with. */
   const findSendable = async () => {
-    const statuses = autoSend ? ["approved", "scheduled", "draft"] : ["approved", "scheduled"];
-    const { data } = await supabase.from("newsletters").select("id, subject, issue_number, status").in("status", statuses).order("created_at", { ascending: false }).limit(1).maybeSingle();
-    return data;
+    // An issue an editor approved can go out whatever its age.
+    const { data: approved } = await supabase.from("newsletters").select("id, subject, issue_number, status, created_at").in("status", ["approved", "scheduled"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (!autoSend) return approved;
+    // Auto-send also takes a draft, but only a fresh one. On 2026-12-06 a build that ran as a
+    // send mailed a two-day-old draft; an old draft is a missed build, not an issue to send.
+    const since = new Date(Date.now() - MAX_DRAFT_AGE_HOURS * 3600_000).toISOString();
+    const { data: draft } = await supabase.from("newsletters").select("id, subject, issue_number, status, created_at").eq("status", "draft").gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (approved && draft) return approved.created_at > draft.created_at ? approved : draft;
+    return draft ?? approved;
   };
 
   /** Execute one named step. Returns the Step record plus any extra data for the caller. */
@@ -120,7 +129,7 @@ serve(async (req: Request): Promise<Response> => {
       }
       case "send-newsletter": {
         const issue = await findSendable();
-        if (!issue) { step.status = "skipped"; step.message = autoSend ? "nothing to send" : "no approved issue — approve today's draft in the Editor's Desk, or set AUTO_SEND=true"; step.completedAt = new Date().toISOString(); return { step }; }
+        if (!issue) { step.status = "skipped"; step.message = autoSend ? `nothing to send (no approved issue and no draft built in the last ${MAX_DRAFT_AGE_HOURS} hours)` : "no approved issue — approve today's draft in the Editor's Desk, or set AUTO_SEND=true"; step.completedAt = new Date().toISOString(); return { step }; }
         return finish(await call(supabaseUrl, serviceKey, "send-newsletter", { newsletter_id: issue.id }), { newsletter_id: issue.id });
       }
       case "send-deal-alerts": {

@@ -23,8 +23,22 @@ jobs:
       PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
     steps:
       - uses: actions/checkout@v4
+      # On 2026-12-01 this step failed ("Failed to resolve latest Supabase CLI release: rate limit
+      # exceeded") and nothing was deployed for a week. If the action cannot resolve the release,
+      # download the binary directly; that address is a redirect, not an API call.
       - uses: supabase/setup-cli@v1
+        id: cli
+        continue-on-error: true
         with: { version: latest }
+      - name: Install the Supabase CLI directly (fallback)
+        if: steps.cli.outcome == 'failure'
+        run: |
+          for i in 1 2 3 4 5; do
+            curl -fsSL https://github.com/supabase/cli/releases/latest/download/supabase_linux_amd64.tar.gz -o /tmp/supabase.tgz && break
+            echo "download failed, try $i"; sleep 15
+          done
+          sudo tar -xzf /tmp/supabase.tgz -C /usr/local/bin supabase
+          supabase --version
       - name: Deploy edge functions
         run: supabase functions deploy --project-ref "$PROJECT_REF" --yes
       - name: Push secrets
