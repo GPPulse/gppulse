@@ -145,7 +145,7 @@ serve(async (req: Request): Promise<Response> => {
       const limit = Math.min(Math.max(Number(body.limit) || 100, 1), 250);
       const index = await loadIndex(supabase);
       const { data: rows, error } = await supabase.from("sec_form_d").select("accession, cik, issuer, url, filed_at").is("related_persons", null).order("filed_at", { ascending: false }).limit(limit);
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(/related_persons/.test(error.message) ? "migration 20261208150000_filings_matcher has not been applied" : error.message);
       const recent = Date.now() - 30 * 864e5;
       let read = 0, matched = 0, signals = 0;
       const sample: string[] = [];
@@ -210,7 +210,11 @@ serve(async (req: Request): Promise<Response> => {
       const match = matchFiling(filing, index);
 
       // Record every filing we inspected so we never re-fetch it
-      await supabase.from("sec_form_d").insert({ accession: acc, cik, issuer, fund_type: fundType, industry_group: industry, is_amendment: isAmendment, total_offering: total, amount_sold: sold, state, filed_at: filing.filedAt, url: `${folder}/primary_doc.xml`, related_persons: filing.related, first_sale: firstSale, ...matchColumns(match) });
+      const seenRow = { accession: acc, cik, issuer, fund_type: fundType, industry_group: industry, is_amendment: isAmendment, total_offering: total, amount_sold: sold, state, filed_at: filing.filedAt, url: `${folder}/primary_doc.xml` };
+      const { error: seenErr } = await supabase.from("sec_form_d").insert({ ...seenRow, related_persons: filing.related, first_sale: firstSale, ...matchColumns(match) });
+      // Until migration 20261208150000_filings_matcher is applied the match columns do not exist.
+      // The filing is still recorded, so it is not fetched again, and signals are still filed.
+      if (seenErr && /related_persons|first_sale|matched_|match_|signal_kind|deal_name|schema cache/i.test(seenErr.message)) await supabase.from("sec_form_d").insert(seenRow);
 
       if (match) {
         matched++;
