@@ -69,7 +69,8 @@ async function readFirm(firm) {
     }
   }
   // Advisors and lenders: every block on the closed-transactions page is a deal by definition.
-  if (firm.deals_url && (await allowed(firm.deals_url))) {
+  // With --no-tombstones those pages are left to tombstones.mjs, which runs on its own schedule.
+  if (firm.deals_url && !flag('no-tombstones') && (await allowed(firm.deals_url))) {
     const res = await get(firm.deals_url);
     if (res.ok) found.push(...extractTombstones(res.body, res.url).map((i) => { const k = classify(i.title); return { ...i, kind: RELEVANT.has(k) ? k : 'platform', via: 'tombstone' }; })); else failed++;
   }
@@ -137,6 +138,9 @@ export const roleOf = (firm) => firm.source_kind === 'lender' ? { a: 'a middle-m
   : /counsel/i.test(firm.firm_type || '') ? { a: 'a law firm that acts as deal counsel', the: 'legal counsel to one side' }
   : /diligence/i.test(firm.firm_type || '') ? { a: 'an accounting and diligence firm', the: 'a diligence adviser to one side' }
   : { a: 'an M&A advisor', the: 'the advisor' };
+
+// What the classifier is told about an item that came from an advisor's, lender's or law firm's own site.
+export const advisorNote = (firm, via) => `\n[Source: ${firm.name}, ${roleOf(firm).a}, from its own ${via === 'tombstone' ? 'list of closed transactions' : 'site'}. ${firm.name} is ${roleOf(firm).the} on the deal, not the buyer. Name the buyer, its private equity owner if any, and the target from the text.]`;
 
 // ---------- platform companies ----------
 // Add-ons are announced by the platform, on its own site or in its local paper, and almost never
@@ -385,7 +389,7 @@ async function main() {
       ? `\n[Watchlist firm: ${i.firm.name}. Found via ${i.via}.${i.platform ? ` ${i.platform} is a portfolio company of ${i.firm.name}; if it is the buyer, this is an add-on with ${i.platform} as the platform and ${i.firm.name} as the sponsor.` : ''}]`
       : i.firm.source_kind === 'trade'
         ? `\n[Source: ${i.via?.startsWith('Google News') ? i.via.replace(/^Google News — /, '') : `${i.firm.name}, a trade publication covering ${i.firm.firm_type || 'one industry'}`}. Trade and local press cover lower-middle-market deals the PE press misses. Name the buyer and the target from the text; ${i.firm.name.startsWith('Google News') ? 'the search engine' : 'the publication'} is not a party to the deal. If no private equity firm, independent sponsor or PE-backed company is a party, this is not a PE deal.]`
-        : `\n[Source: ${i.firm.name}, ${roleOf(i.firm).a}, from its own ${i.via === 'tombstone' ? 'list of closed transactions' : 'site'}. ${i.firm.name} is ${roleOf(i.firm).the} on the deal, not the buyer. Name the buyer, its private equity owner if any, and the target from the text.]`].join(''),
+        : advisorNote(i.firm, i.via)].join(''),
     published_at: i.date ? new Date(i.date.length === 10 ? i.date + 'T12:00:00Z' : i.date).toISOString() : null,
     source_name: i.firm.name, category_hint: HINT[i.kind] || null,
   });

@@ -83,3 +83,17 @@ active firms first, for following by hand.
     cd firm-watch && npm ci && npm test
     SUPABASE_PROJECT_REF=… SUPABASE_ANON_KEY=… PIPELINE_SECRET=… node src/discover.mjs --tier 1 --limit 20
     SUPABASE_PROJECT_REF=… SUPABASE_ANON_KEY=… PIPELINE_SECRET=… node src/crawl.mjs --dry --no-gnews
+
+## Tombstone sweep (`src/tombstones.mjs`)
+
+Runs from `.github/workflows/tombstone-sweep.yml`, daily at 18:35 UTC.
+
+- Reads every transactions page on file for advisors and lenders and queues deals the database has not seen.
+- Looks for a transactions page at advisors and lenders with none on file, a seventh of them a night.
+- Reads three kinds of tombstone: deals written out in the markup, deals in the text of a rendered page, and deals posted as pictures (company from the file name, month from the upload folder, announcement from the card's link). A pictured deal with no link is recorded but not queued: nothing on the page says who bought what.
+- Pages that only show their deals once rendered go through Apify's Web Fetch when the `APIFY_TOKEN` repo secret is set, otherwise through the local headless browser. `--max-render` (default 150) caps rendered loads per run.
+- A site that refused the crawler at discovery (401, 403, 429) or could not be reached is skipped. Rendering is never used to get past a refusal, and robots.txt is checked for every page.
+- A page read for the first time is its back catalogue: only deals dated in the last ten days (or pictured deals uploaded this month) are queued.
+
+`node src/crawl.mjs --no-tombstones` leaves transactions pages to this job. The firm-watch workflow does not pass it yet, so both read them; the second to arrive finds nothing new.
+

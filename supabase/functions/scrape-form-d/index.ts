@@ -2,12 +2,19 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import { CONFIG } from "../_shared/config.ts";
+import { buildIndex, matchFiling, parseFormD, signalFor, type FilingMatch, type FirmIndex, type ParsedFiling, type WatchFirm } from "../_shared/filings.ts";
 
 // SEC Form D → fund tracker. Every private fund raising capital under Reg D files a Form D
 // (and D/A amendments as it closes). We read EDGAR's "current filings" feed, pull each
 // filing's structured XML, keep Private Equity funds under $1B, and upsert into `funds`
 // plus an article so the issue can mention it. This surfaces LMM fund launches and closes
 // weeks before a press release, and catches the ones that never issue one.
+//
+// Filings matcher: every filing read is also compared with the sponsors on the watchlist, by the
+// issuer's name and by the people named on it (_shared/filings.ts). A sponsor's co-invest
+// vehicle or SPV usually names the deal it holds and is filed within days of closing, release
+// or no release. Those go to the Editor's Desk as unconfirmed signals; nothing here publishes.
+// `{ rematch: true }` works through filings stored before the matcher existed, a batch a call.
 //
 // EDGAR asks for a descriptive User-Agent with contact info and ≤10 req/s.
 
@@ -71,6 +78,39 @@ function evaluate(issuer: string, fundType: string | null, state: string, countr
   return isPE && isUS && underCap && bigEnough && !NOISE.test(issuer);
 }
 
+// deno-lint-ignore no-explicit-any
+type Db = any;
+
+/** The watchlist sponsors, with the people on each one's team page where team watch has read it. */
+async function loadIndex(supabase: Db): Promise<FirmIndex> {
+  const firms: WatchFirm[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("pe_firm_sources").select("id, name, headquarters, team_members").eq("watchlist", true).eq("is_active", true).order("id").range(from, from + 999);
+    if (error) { console.warn(`[form-d] watchlist not loaded: ${error.message}`); break; }
+    for (const r of data ?? []) firms.push({ id: r.id, name: r.name, headquarters: r.headquarters, team: Array.isArray(r.team_members) ? r.team_members.map((m: { name?: string }) => String(m?.name ?? "")).filter(Boolean) : [] });
+    if ((data ?? []).length < 1000) break;
+  }
+  return buildIndex(firms);
+}
+
+const matchColumns = (m: FilingMatch | null) => ({
+  matched_firm_id: m?.firmId ?? null, matched_firm: m?.firm ?? null, match_basis: m?.basis ?? null, match_confidence: m?.confidence ?? null,
+  signal_kind: m?.kind ?? null, deal_name: m?.dealName ?? null, matched_at: new Date().toISOString(),
+});
+
+/** File a deal signal on the Editor's Desk, once per headline. Returns true when a new note was filed. */
+async function fileSignal(supabase: Db, f: ParsedFiling, m: FilingMatch, filingUrl: string): Promise<boolean> {
+  // A vehicle past the size this newsletter covers is somebody else's story.
+  if ((f.total ?? f.sold ?? 0) / 1e6 > 500) return false;
+  const sig = signalFor(f, m, filingUrl);
+  if (!sig) return false;
+  const { data: dup } = await supabase.from("editor_items").select("id").eq("headline", sig.headline).limit(1);
+  if ((dup ?? []).length) return false;
+  const { error } = await supabase.from("editor_items").insert({ kind: "overheard", headline: sig.headline, body: sig.body, url: sig.url, attribution: "GP Pulse filings watch", status: "submitted" });
+  if (error) { console.warn(`[form-d] signal not filed: ${error.message}`); return false; }
+  return true;
+}
+
 serve(async (req: Request): Promise<Response> => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
   const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -98,6 +138,34 @@ serve(async (req: Request): Promise<Response> => {
       return new Response(JSON.stringify({ message: `Re-evaluated ${(rows ?? []).length} stored filings, ${kept} kept visible` }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
+    if (body.rematch) {
+      // Filings stored before the matcher existed hold no related persons. Re-read each one's XML,
+      // newest first, and match it. Signals are only filed for the last 30 days: an older vehicle
+      // is not news. A filing whose XML cannot be read is marked so it is not tried forever.
+      const limit = Math.min(Math.max(Number(body.limit) || 100, 1), 250);
+      const index = await loadIndex(supabase);
+      const { data: rows, error } = await supabase.from("sec_form_d").select("accession, cik, issuer, url, filed_at").is("related_persons", null).order("filed_at", { ascending: false }).limit(limit);
+      if (error) throw new Error(error.message);
+      const recent = Date.now() - 30 * 864e5;
+      let read = 0, matched = 0, signals = 0;
+      const sample: string[] = [];
+      for (const r of rows ?? []) {
+        const xml = r.url ? await edgar(r.url) : null;
+        await sleep(120);
+        if (!xml) { await supabase.from("sec_form_d").update({ related_persons: [], matched_at: new Date().toISOString() }).eq("accession", r.accession); continue; }
+        read++;
+        const f = { ...parseFormD(xml, r.issuer ?? ""), filedAt: r.filed_at };
+        const m = matchFiling(f, index);
+        await supabase.from("sec_form_d").update({ related_persons: f.related, first_sale: f.firstSale, ...matchColumns(m) }).eq("accession", r.accession);
+        if (!m) continue;
+        matched++;
+        sample.push(`${m.firm} ← ${f.issuer} [${m.kind}${m.dealName ? `: ${m.dealName}` : ""}]`);
+        if (new Date(r.filed_at ?? 0).getTime() >= recent && await fileSignal(supabase, f, m, `https://www.sec.gov/Archives/edgar/data/${r.cik}/${r.accession}-index.htm`)) signals++;
+      }
+      const { count: remaining } = await supabase.from("sec_form_d").select("accession", { count: "exact", head: true }).is("related_persons", null);
+      return new Response(JSON.stringify({ message: `Filings matcher: ${read} stored filings re-read, ${matched} matched to a watchlist sponsor, ${signals} deal signals filed, ${remaining ?? "?"} still to do`, read, matched, signals, remaining: remaining ?? null, done: (remaining ?? 0) === 0, sample: sample.slice(0, 20) }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+
     // Current Form D filings (includes D/A amendments). Two pages = up to 200 filings.
     const entries: { title: string; link: string; updated: string }[] = [];
     for (const start of [0, 100]) {
@@ -119,8 +187,9 @@ serve(async (req: Request): Promise<Response> => {
     const { data: seen } = await supabase.from("sec_form_d").select("accession").in("accession", accs);
     const seenSet = new Set((seen ?? []).map((s: { accession: string }) => s.accession));
 
-    let checked = 0, peFunds = 0, inserted = 0, updated = 0;
-    const found: string[] = [];
+    let checked = 0, peFunds = 0, inserted = 0, updated = 0, matched = 0, signals = 0;
+    const found: string[] = [], matches: string[] = [];
+    const index = await loadIndex(supabase);
 
     for (const e of entries.slice(0, MAX_FILINGS)) {
       const acc = accessionOf(e.link);
@@ -133,20 +202,21 @@ serve(async (req: Request): Promise<Response> => {
       checked++;
       if (!xml) continue;
 
-      const fundType = pick(xml, "investmentFundType");
-      const industry = pick(xml, "industryGroupType");
-      const issuer = pick(xml, "entityName") ?? e.title.replace(/^D(\/A)?\s+-\s+/i, "").replace(/\s*\(\d+\).*$/, "");
-      const isAmendment = /<isAmendment>\s*true/i.test(xml);
-      const total = num(pick(xml, "totalOfferingAmount"));
-      const sold = num(pick(xml, "totalAmountSold"));
-      const indefinite = /<totalOfferingAmount>[^<]*<\/totalOfferingAmount>/i.test(xml) ? false : /Indefinite/i.test(xml);
-      const firstSale = pick(xml, "dateOfFirstSale");
-      const state = (xml.match(/<issuerAddress>[\s\S]*?<stateOrCountry>([^<]+)</i)?.[1] ?? "").trim();
-      const country = (xml.match(/<issuerAddress>[\s\S]*?<stateOrCountryDescription>([^<]+)</i)?.[1] ?? "").trim();
-      const related = [...xml.matchAll(/<relatedPersonInfo>[\s\S]*?<firstName>([^<]*)<\/firstName>[\s\S]*?<lastName>([^<]*)<\/lastName>[\s\S]*?<\/relatedPersonInfo>/gi)].slice(0, 4).map((m) => `${m[1].trim()} ${m[2].trim()}`);
+      const filing = { ...parseFormD(xml, e.title.replace(/^D(\/A)?\s+-\s+/i, "").replace(/\s*\(\d+\).*$/, "")), filedAt: e.updated || new Date().toISOString() };
+      const { issuer, fundType, industry, total, sold, indefinite, firstSale, state, country } = filing;
+      const isAmendment = Boolean(filing.isAmendment);
+      const related = filing.related.slice(0, 4);
+      const filingUrl = `https://www.sec.gov/Archives/edgar/data/${cik}/${acc}-index.htm`;
+      const match = matchFiling(filing, index);
 
       // Record every filing we inspected so we never re-fetch it
-      await supabase.from("sec_form_d").insert({ accession: acc, cik, issuer, fund_type: fundType, industry_group: industry, is_amendment: isAmendment, total_offering: total, amount_sold: sold, state, filed_at: e.updated || new Date().toISOString(), url: `${folder}/primary_doc.xml` });
+      await supabase.from("sec_form_d").insert({ accession: acc, cik, issuer, fund_type: fundType, industry_group: industry, is_amendment: isAmendment, total_offering: total, amount_sold: sold, state, filed_at: filing.filedAt, url: `${folder}/primary_doc.xml`, related_persons: filing.related, first_sale: firstSale, ...matchColumns(match) });
+
+      if (match) {
+        matched++;
+        matches.push(`${match.firm} ← ${issuer} [${match.kind}${match.dealName ? `: ${match.dealName}` : ""}]`);
+        if (await fileSignal(supabase, filing, match, filingUrl)) signals++;
+      }
 
       if (!evaluate(issuer, fundType, state, country, total, sold, indefinite)) continue;
       peFunds++;
@@ -156,8 +226,6 @@ serve(async (req: Request): Promise<Response> => {
       const soldM = sold ? Math.round(sold / 1e6) : null;
       const status: "launched" | "first_close" | "final_close" = soldM && totalM && soldM >= totalM ? "final_close" : soldM ? "first_close" : "launched";
       const summary = `Form D${isAmendment ? " amendment" : ""}: ${soldM !== null ? `$${soldM}M sold` : "no sales yet"}${totalM ? ` of $${totalM}M offering` : indefinite ? " (indefinite offering)" : ""}${firstSale ? `, first sale ${firstSale}` : ""}${related.length ? `. Related persons: ${related.join(", ")}` : ""}.`;
-      const filingUrl = `https://www.sec.gov/Archives/edgar/data/${cik}/${acc}-index.htm`;
-
       // Upsert the fund row (firm + fund_name unique). Amendments update amounts and status.
       const { data: existing } = await supabase.from("funds").select("id, raised_millions, status").eq("firm", firm).eq("fund_name", fund).maybeSingle();
       if (existing) {
@@ -170,12 +238,12 @@ serve(async (req: Request): Promise<Response> => {
       // An article so the issue's fund tracker and the Lede can see it (only when there's real money moving)
       if (soldM && soldM >= 10) {
         const title = `${firm} ${isAmendment ? "reports" : "files"} ${fund}: $${soldM}M${totalM ? ` of $${totalM}M` : ""} raised (Form D)`;
-        await supabase.from("articles").upsert({ title, summary, category: "fund_tracker", source: "SEC Form D", source_url: filingUrl, fund_size_relevant: true, relevance_score: 70, published_at: e.updated || null, scraped_at: new Date().toISOString() }, { onConflict: "source_url", ignoreDuplicates: true });
+        await supabase.from("articles").upsert({ title, summary, category: "fund_tracker", source: "SEC Form D", source_url: filingUrl, fund_size_relevant: true, relevance_score: match ? 80 : 70, watchlist_firm: match?.firm ?? null, published_at: e.updated || null, scraped_at: new Date().toISOString() }, { onConflict: "source_url", ignoreDuplicates: true });
       }
       found.push(`${firm} — ${fund}: ${soldM ?? 0}/${totalM ?? "?"}M`);
     }
 
-    return new Response(JSON.stringify({ message: `Form D: ${checked} filings checked, ${peFunds} PE funds under $1B, ${inserted} new, ${updated} updated`, checked, pe_funds: peFunds, inserted, updated, sample: found.slice(0, 15) }), {
+    return new Response(JSON.stringify({ message: `Form D: ${checked} filings checked, ${peFunds} PE funds under $1B, ${inserted} new, ${updated} updated; ${matched} matched to a watchlist sponsor, ${signals} deal signals filed`, checked, pe_funds: peFunds, inserted, updated, matched, signals, sample: found.slice(0, 15), matches: matches.slice(0, 20) }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (error) {

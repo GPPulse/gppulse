@@ -1,0 +1,64 @@
+# Tombstone sweep: reads the closed-transactions pages of the investment banks, lenders and deal
+# counsel on the watchlist, and looks for such a page at the firms that have none on file (a
+# seventh of them a night). New deals are queued for the nightly classifier.
+#
+# Pages that draw their deals with script are loaded through Apify's Web Fetch when the
+# APIFY_TOKEN secret is set (about $0.0015 a page; --max-render caps a run at 150 pages, so at
+# most about 23 cents a night). Without the secret those pages are rendered in the headless
+# browser installed below. A site that refuses the crawler is never retried through Apify.
+#
+# Its own workflow, so it has its own clock and cannot be cut off by a long firm-watch crawl.
+name: Tombstone sweep
+on:
+  schedule:
+    - cron: "35 18 * * *"   # 12:35pm CST, about three hours before the nightly draft build
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "Read and report only; save nothing (true/false)"
+        default: "false"
+      max_render:
+        description: "Most pages to render in this run"
+        default: "150"
+concurrency:
+  group: tombstone-sweep
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: firm-watch
+    env:
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      PIPELINE_SECRET: ${{ secrets.PIPELINE_SECRET }}
+      APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: firm-watch/package-lock.json
+      - run: npm ci
+
+      # Only needed when APIFY_TOKEN is not set. If this fails the sweep still runs; pages that
+      # need rendering are skipped.
+      - name: Cache headless browser
+        if: env.APIFY_TOKEN == ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('firm-watch/package-lock.json') }}
+      - name: Install headless browser
+        if: env.APIFY_TOKEN == ''
+        continue-on-error: true
+        run: npx playwright install --with-deps chromium
+
+      - name: Sweep
+        env:
+          MAX_RENDER: ${{ github.event.inputs.max_render || '150' }}
+          DRY: ${{ github.event.inputs.dry == 'true' && '--dry' || '' }}
+        run: node src/tombstones.mjs --max-render "$MAX_RENDER" $DRY
