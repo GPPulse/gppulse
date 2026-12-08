@@ -57,3 +57,9 @@ verify_jwt = false
 [functions.social-x]
 verify_jwt = false
 
+# Called by pg_cron with an x-cron-token header (checked against a Vault secret), not a JWT.
+[functions.scheduled-send]
+verify_jwt = false
+
+[functions.scheduled-build]
+verify_jwt = false

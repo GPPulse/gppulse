@@ -28,4 +28,4 @@ jobs:
       - name: Unit tests for the shared rules
         working-directory: supabase/functions
         env: { DENO_NO_PACKAGE_JSON: "1" }
-        run: deno test --no-lock _shared/tests/market_test.ts _shared/tests/tracker_test.ts _shared/tests/intel_test.ts
+        run: deno test --no-lock _shared/tests/market_test.ts _shared/tests/tracker_test.ts _shared/tests/intel_test.ts _shared/tests/backstop_test.ts

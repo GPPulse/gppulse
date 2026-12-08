@@ -324,14 +324,15 @@ serve(async (req: Request): Promise<Response> => {
       force = Boolean(b?.force);
     } catch { /* no body */ }
 
-    // Don't stack drafts: if an unsent draft from today exists, bail unless forced.
-    const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+    // Don't stack drafts: if an unsent draft from the last 16 hours exists, bail unless forced.
+    // (Not "since midnight UTC": the evening build straddles it, so a late second build stacked a draft.)
+    const todayStart = new Date(Date.now() - 16 * 3600_000);
     const { data: existingDraft } = await supabase
       .from("newsletters").select("id, issue_number")
       .in("status", ["draft", "approved"]).gte("created_at", todayStart.toISOString())
       .order("created_at", { ascending: false }).limit(1).maybeSingle();
     if (existingDraft && !force) {
-      return new Response(JSON.stringify({ message: `Draft #${existingDraft.issue_number} already exists for today`, newsletter_id: existingDraft.id, skipped: true }), {
+      return new Response(JSON.stringify({ message: `Draft #${existingDraft.issue_number} already exists for this issue`, newsletter_id: existingDraft.id, skipped: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
