@@ -115,6 +115,14 @@ jobs:
           # The weekly index goes first: Friday's week-in-review issue reads this week's narrative from it.
           ./step.sh generate-gp-index || true
           ./step.sh generate-newsletter "\"force\":${{ github.event.inputs.force || 'false' }}"
+          # Editor's preview: when this run built a new draft (not "already exists"), email it to the
+          # editor address now, so the draft is in the inbox the night before it sends. send-test
+          # with no address goes to the editor (CONFIG.replyTo). Never blocks the build.
+          if jq -r '.step.message // ""' out.json | grep -q 'drafted' && ! jq -r '.step.message // ""' out.json | grep -q '"skipped":true'; then
+            ./step.sh send-test || echo "draft preview email failed; the draft itself is fine"
+          else
+            echo "no new draft this run, so no preview email"
+          fi
 
       - name: Weekend Reading (Saturday)
         if: github.event.inputs.step == '' && steps.mode.outputs.mode == 'weekend'
