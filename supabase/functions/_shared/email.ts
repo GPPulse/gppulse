@@ -23,6 +23,7 @@ import {
   Stat,
 } from "./content.ts";
 import { partnerLink } from "./partners.ts";
+import { mailLink } from "./links.ts";
 
 export const escapeHtml = (s: string | null | undefined): string =>
   (s ?? "")
@@ -99,12 +100,13 @@ const sectionLabel = (text: string, sub?: string, variant: BadgeVariant = "defau
 const body = (inner: string, pad = "16px 24px 24px 24px") =>
   `<tr><td style="padding:${pad};">${inner}</td></tr>`;
 
-const link = (href: string | null | undefined, text: string, bold = true) =>
+// Outside links go through mailLink: no redirectors, no shorteners, https only.
+const link = (raw: string | null | undefined, text: string, bold = true, href = mailLink(raw)) =>
   href
     ? `<a href="${escapeHtml(href)}" style="color:${INK};text-decoration:none;${bold ? "font-weight:700;" : ""}">${escapeHtml(text)}</a>`
     : `<span style="color:${INK};${bold ? "font-weight:700;" : ""}">${escapeHtml(text)}</span>`;
 
-const readMore = (href: string | null | undefined) =>
+const readMore = (raw: string | null | undefined, href = mailLink(raw)) =>
   href ? ` <a href="${escapeHtml(href)}" style="color:${INK};text-decoration:none;font-weight:500;margin-left:4px;white-space:nowrap;">Read more &rarr;</a>` : "";
 
 const chip = (text: string, dark = false) =>
@@ -595,7 +597,8 @@ export function renderWelcomeEmail(o: WelcomeOptions): string {
       <tr><td valign="top" style="font-family:${MONO};font-size:13px;color:${INK};padding:0 10px 0 0;">02</td><td style="font-family:${SANS};font-size:14.5px;line-height:1.55;color:${INK};"><strong>Share it.</strong> Three referrals unlocks the searchable deal database. Ten gets you the quarterly LMM multiples report. Your link:<br><a href="${escapeHtml(o.referralUrl)}" style="font-family:${MONO};font-size:12px;color:${INK};">${escapeHtml(o.referralUrl)}</a></td></tr>
     </table>
     ${o.latestIssueUrl ? p(`Want a taste now? <a href="${escapeHtml(o.latestIssueUrl)}" style="color:${INK};font-weight:700;">Read the latest issue.</a>`) : ""}
-    ${p(`Add this address to your contacts so we don't end up in Promotions. See you tomorrow morning.`)}
+    ${p(`<strong>One favor, and it takes ten seconds:</strong> hit reply and tell us what you cover (sector, check size, or just your firm). A reply tells your mail system this is a letter you asked for, which is what keeps tomorrow's issue out of junk. It also tells us what to dig for.`)}
+    ${p(`If this landed in junk or Promotions, move it to your inbox and add this address to your contacts. See you tomorrow morning.`)}
     <p style="font-family:${SANS};font-size:13px;color:${MUTED};margin:0;">— The GP Pulse</p>
   </td></tr>
   <tr><td style="padding:18px 28px 22px 28px;"><table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border-top:2px solid ${INK};"><tr><td style="padding-top:12px;font-family:${SANS};font-size:11.5px;line-height:1.7;color:${MUTED};">

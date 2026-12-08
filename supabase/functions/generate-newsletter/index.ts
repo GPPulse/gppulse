@@ -807,7 +807,7 @@ serve(async (req: Request): Promise<Response> => {
         await fetch("https://api.resend.com/emails", {
           method: "POST", headers: { Authorization: `Bearer ${resendKey.trim()}`, "Content-Type": "application/json" },
           body: JSON.stringify({
-            from: CONFIG.from, to: [CONFIG.replyTo], subject: `[HELD] Issue #${issueNumber} needs you before it sends`,
+            from: CONFIG.from, to: [CONFIG.editorInbox], subject: `[HELD] Issue #${issueNumber} needs you before it sends`,
             html: `<p>Issue #${issueNumber} ("${esc(subject)}") failed its own check and will not send automatically.</p><ul>${qualityFlags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul><p>Fix it and approve it on the <a href="${CONFIG.siteUrl}/admin">Editor's Desk</a>. Approving sends it at the usual time.</p>`,
             tags: [{ name: "kind", value: "held" }],
           }),

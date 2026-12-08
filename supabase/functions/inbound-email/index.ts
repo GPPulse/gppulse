@@ -18,6 +18,8 @@
 import { mayAutoConfirm, openConfirmLink } from "./confirm.ts";
 import { cleanSubject, findForwarded } from "./forwarded.ts";
 import { cleanUrl, extractReads, pageFacts, publisherFromHost, resolve } from "../_shared/reading.ts";
+import { CONFIG } from "../_shared/config.ts";
+import { deskAction } from "./desk.ts";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 const forwarders = (env("WATCH_FORWARDERS") || "cschlotman@littlejohncapital.com").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
@@ -96,6 +98,31 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // Weekend Reading intake. Only links are kept: resolved to the page they land on, with that
   // page's own title and publisher. Nothing from the digest's text is stored.
   const toList: string[] = [email.to, email.headers?.to, event.data?.to].flat().filter(Boolean).map((t: unknown) => String(t).toLowerCase());
+  // The desk address (the letter's reply-to): a reader's reply or tip is passed on to the editor,
+  // an unsubscribe request sent by mail is honored, and auto-replies are dropped. None of it
+  // goes to the classifier.
+  const desk = CONFIG.replyTo.toLowerCase();
+  if (toList.some((t) => t.includes(desk))) {
+    const action = deskAction({ from: envelope, subject, headers: email.headers ?? {} });
+    if (action === "unsubscribe") {
+      await db(`subscribers?email=eq.${encodeURIComponent(envelope)}&status=eq.active`, { method: "PATCH", body: JSON.stringify({ status: "unsubscribed", unsubscribed_at: new Date().toISOString() }) });
+    } else if (action === "forward" && CONFIG.editorInbox.toLowerCase() !== desk && !/@in\.thegppulse\.com$/i.test(CONFIG.editorInbox)) {
+      const r = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        // Resend retries a webhook it did not get an answer to; the key keeps a retry from mailing twice.
+        headers: { authorization: `Bearer ${env("RESEND_API_KEY").trim()}`, "content-type": "application/json", "idempotency-key": `desk-${messageId}`.slice(0, 250) },
+        body: JSON.stringify({
+          from: CONFIG.from, to: [CONFIG.editorInbox], reply_to: envelope,
+          subject: `Reader: ${subject}`.slice(0, 200),
+          text: `From: ${display ? `${display} ` : ""}<${envelope}>\nReply to this email to answer them directly.\n\n${fullText.slice(0, 20000)}`,
+          tags: [{ name: "kind", value: "desk" }],
+        }),
+      });
+      if (!r.ok) return new Response(`desk forward failed: ${r.status}`, { status: 502 }); // Resend retries
+    }
+    return new Response(JSON.stringify({ ok: true, desk: action }), { headers: { "content-type": "application/json" } });
+  }
+
   // Anything else sent there (Gmail's forwarding-verification code, a stranger) falls through
   // to the ordinary log below, where the editor can see it.
   const readingOk = isForwarder(envelope) || readingForwarders.includes(envelope) || isReadingSender(envelope) || Boolean(autoForwardedBy(email.headers));

@@ -124,7 +124,7 @@ serve(async (req: Request): Promise<Response> => {
       }
       case "send-test": {
         // Latest draft/approved issue → one address (body.test_email). Used for the editor's own preview.
-        const to = String(body.test_email ?? CONFIG.replyTo).trim();
+        const to = String(body.test_email ?? CONFIG.editorInbox).trim();
         if (!to) { step.status = "error"; step.message = "test_email required"; step.completedAt = new Date().toISOString(); return { step }; }
         const { data: issue } = await supabase.from("newsletters").select("id, subject").in("status", ["draft", "approved", "scheduled", "sent"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
         if (!issue) { step.status = "skipped"; step.message = "no issue to send"; step.completedAt = new Date().toISOString(); return { step }; }

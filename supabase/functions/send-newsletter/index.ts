@@ -6,6 +6,7 @@ import { renderIssueEmail } from "../_shared/email.ts";
 import { CONFIG } from "../_shared/config.ts";
 import { pingIndexNow } from "../_shared/indexnow.ts";
 import { type Booking, unitsFor } from "../_shared/partners.ts";
+import { applyRamp, rampCap } from "../_shared/ramp.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -144,15 +145,28 @@ serve(async (req: Request): Promise<Response> => {
     }
 
     // ---- recipients -------------------------------------------------------
-    const [{ data: subs, error: subErr }, { data: refs }] = await Promise.all([
-      supabase.from("subscribers").select("id, email, first_name, referral_code, unsubscribe_token").eq("status", "active"),
-      supabase.from("referrals").select("referrer_id"),
-    ]);
-    if (subErr) throw new Error(subErr.message);
+    // Paged: the API returns at most 1,000 rows a call, and a short list must never pass for the whole one.
+    const subs: Subscriber[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data: page, error: subErr } = await supabase.from("subscribers").select("id, email, first_name, referral_code, unsubscribe_token")
+        .eq("status", "active").order("subscribed_at", { ascending: true, nullsFirst: true }).order("id", { ascending: true }).range(from, from + 999);
+      if (subErr) { await supabase.from("newsletters").update({ status: nl.status }).eq("id", nl.id); throw new Error(subErr.message); }
+      subs.push(...((page ?? []) as Subscriber[]));
+      if (!page || page.length < 1000) break;
+    }
+    const { data: refs } = await supabase.from("referrals").select("referrer_id");
     const refCounts = new Map<string, number>();
     for (const r of refs ?? []) refCounts.set(r.referrer_id, (refCounts.get(r.referrer_id) ?? 0) + 1);
 
-    const recipients = (subs ?? []) as Subscriber[];
+    // Send ramp (see _shared/ramp.ts): volume may grow 1.5x on the largest send of the last two
+    // weeks. Longest-subscribed readers first; the rest get the next issue. `force` skips it.
+    const since = new Date(Date.now() - 14 * 86400_000).toISOString();
+    const { data: recentSends } = await supabase.from("newsletters").select("recipient_count").eq("status", "sent").gte("sent_at", since);
+    const recentMax = Math.max(0, ...(recentSends ?? []).map((r: { recipient_count: number | null }) => r.recipient_count ?? 0));
+    const cap = rampCap(recentMax, CONFIG.sendFloor);
+    const everyone = subs;
+    const { send: recipients, deferred } = force ? { send: everyone, deferred: [] as Subscriber[] } : applyRamp(everyone, cap);
+    if (deferred.length) console.warn(`send ramp: ${everyone.length} active readers, cap ${cap}; ${deferred.length} newest held to the next issue`);
     if (!recipients.length) {
       await supabase.from("newsletters").update({ status: nl.status }).eq("id", nl.id);
       return new Response(JSON.stringify({ message: "No active subscribers", sent: 0 }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -195,14 +209,14 @@ serve(async (req: Request): Promise<Response> => {
 
     await supabase.from("newsletters").update({
       status: "sent", sent_at: new Date().toISOString(), recipient_count: sent,
-      send_log: { sent, failed, errors: errors.slice(0, 10), by: staff?.email ?? "pipeline", at: new Date().toISOString() },
+      send_log: { sent, failed, deferred: deferred.length, ramp_cap: cap, errors: errors.slice(0, 10), by: staff?.email ?? "pipeline", at: new Date().toISOString() },
     }).eq("id", nl.id);
 
     // The issue is now public at /archive/<slug>. Tell the search engines; best effort, never blocks the send.
     const indexnow = await pingIndexNow([`/archive/${nl.slug ?? nl.id}`, "/", "/archive", "/deals", "/sponsors", "/comps", "/funds", "/people-moves"]);
     console.log("indexnow", indexnow);
 
-    return new Response(JSON.stringify({ message: `Issue #${nl.issue_number} sent to ${sent} subscribers${failed ? ` (${failed} failed)` : ""}`, sent, failed, errors: errors.slice(0, 5) }), {
+    return new Response(JSON.stringify({ message: `Issue #${nl.issue_number} sent to ${sent} subscribers${failed ? ` (${failed} failed)` : ""}${deferred.length ? ` (${deferred.length} newest held by the send ramp, cap ${cap})` : ""}`, sent, failed, deferred: deferred.length, errors: errors.slice(0, 5) }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (error) {
