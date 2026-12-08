@@ -39,10 +39,15 @@ jobs:
     steps:
       - name: Decide mode
         id: mode
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           if [ -n "${{ github.event.inputs.mode }}" ]; then echo "mode=${{ github.event.inputs.mode }}" >> $GITHUB_OUTPUT
-          elif [ "$(date -u +%u)" = "6" ]; then echo "mode=weekend" >> $GITHUB_OUTPUT
-          elif [ "$(date -u +%H)" -lt 15 ]; then echo "mode=send" >> $GITHUB_OUTPUT
+          # Mode comes from which schedule fired, never from the clock: GitHub has started the
+          # evening build more than two hours late, past midnight UTC, where a clock test read it
+          # as the morning send. That skipped the build on Dec 6 and Dec 7.
+          elif [ "$SCHEDULE" = "20 12 * * 6" ]; then echo "mode=weekend" >> $GITHUB_OUTPUT
+          elif [ "$SCHEDULE" = "50 10 * * 1-5" ]; then echo "mode=send" >> $GITHUB_OUTPUT
           else echo "mode=full" >> $GITHUB_OUTPUT; fi
           echo "run_id=$(cat /proc/sys/kernel/random/uuid)" >> $GITHUB_OUTPUT
 
