@@ -20,7 +20,7 @@ on:
         description: "Rebuild even if a draft exists today (true/false)"
         default: "false"
       step:
-        description: "Run a single step instead (e.g. send-test, reprocess-form-d, scrape-rss, discover-sources)"
+        description: "Run a single step instead (e.g. send-test, reprocess-form-d, match-form-d, scrape-rss, discover-sources)"
         default: ""
       test_email:
         description: "For step=send-test: where to send the latest issue"
@@ -92,6 +92,8 @@ jobs:
           fi
           ./step.sh scrape-rss || true
           ./step.sh scrape-form-d || true
+          # Older stored filings are matched to watchlist sponsors a few hundred a night until none are left.
+          for i in 1 2 3; do ./step.sh match-form-d || break; grep -q '"done":true' out.json && break; done
           ./step.sh scrape-pe-sources || true
           ./step.sh scrape-industry-news || true
           ./step.sh scrape-people-moves || true
