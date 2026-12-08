@@ -103,6 +103,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const { data: built } = await supabase.from("newsletters").select("issue_number").in("status", ["draft", "approved", "scheduled"]).gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
       outcome = next === "failed" ? "generate-newsletter failed three times" : built ? `draft #${built.issue_number} built` : "build ran but the generator made no draft (nothing new to include)";
       await setState({ finished: true, busy_until: null, note: outcome });
+      // Editor's preview, same as pipeline.yml: the new draft goes to the editor address now.
+      if (built) {
+        try {
+          const pr = await fetch(`${supabaseUrl}/functions/v1/daily-newsletter-pipeline`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${serviceKey}` },
+            body: JSON.stringify({ mode: "step", step: "send-test", run_id: runId, run_mode: "full" }),
+            signal: AbortSignal.timeout(60_000),
+          });
+          console.log(`[scheduled-build] draft preview: HTTP ${pr.status}`);
+        } catch (e) { console.log(`[scheduled-build] draft preview failed: ${String(e)}`); }
+      }
       break;
     }
     const name = next.name;
