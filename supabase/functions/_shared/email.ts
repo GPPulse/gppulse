@@ -555,7 +555,7 @@ export function renderWelcomeEmail(o: WelcomeOptions): string {
     </table>
     ${o.latestIssueUrl ? p(`Want a taste now? <a href="${escapeHtml(o.latestIssueUrl)}" style="color:${INK};font-weight:700;">Read the latest issue.</a>`) : ""}
     ${p(`Add this address to your contacts so we don't end up in Promotions. See you tomorrow morning.`)}
-    <p style="font-family:${SANS};font-size:13px;color:${MUTED};margin:0;">— ${escapeHtml(o.editorName)}, ${escapeHtml(o.editorTitle)}</p>
+    <p style="font-family:${SANS};font-size:13px;color:${MUTED};margin:0;">— The GP Pulse</p>
   </td></tr>
   <tr><td style="padding:18px 28px 22px 28px;"><table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border-top:2px solid ${INK};"><tr><td style="padding-top:12px;font-family:${SANS};font-size:11.5px;line-height:1.7;color:${MUTED};">
     <a href="${escapeHtml(o.preferencesUrl)}" style="color:${MUTED};">Preferences</a> &nbsp;·&nbsp; <a href="${escapeHtml(o.unsubscribeUrl)}" style="color:${MUTED};">Unsubscribe</a><br>${escapeHtml(o.postalAddress)}

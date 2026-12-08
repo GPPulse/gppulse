@@ -79,7 +79,7 @@ RULES
 - No teasers ("you won't believe", "here's why"). No rhetorical questions. Do not mention the newsletter or ask for follows; another post handles that.
 - Four different subjects. Lead with the most surprising fact.
 
-ALSO write "linkedin": one LinkedIn post the editor will paste under his own name. 110 to 170 words, first person plural for the letter ("we found", "our tracker"). Open with the single most interesting fact from the issue in one plain sentence, no hook line. Then two or three short paragraphs: what happened, what our tracker shows around it, and one "Our read:" sentence. Same rules as above: only facts in the issue, no lenders' filings or BDCs, no emoji, no hashtags, no questions to the audience, no "thoughts?". Do not include a link or mention subscribing; that line is added for him.`;
+ALSO write "linkedin": one LinkedIn post for The GP Pulse company page. It is unsigned: never name or describe who writes the letter. 110 to 170 words, first person plural for the letter ("we found", "our tracker"). Open with the single most interesting fact from the issue in one plain sentence, no hook line. Then two or three short paragraphs: what happened, what our tracker shows around it, and one "Our read:" sentence. Same rules as above: only facts in the issue, no lenders' filings or BDCs, no emoji, no hashtags, no questions to the audience, no "thoughts?". Do not include a link or mention subscribing; that line is added separately.`;
       const text = await chat("", system, `TODAY'S ISSUE (#${issue.issue_number})\n\n${material}`, { temperature: 0.6, maxTokens: 1800, tier: "editorial" });
       const out = parseJSON<{ posts?: { kind?: string; text?: string }[]; linkedin?: string }>(text);
       const seen = new Set<string>();

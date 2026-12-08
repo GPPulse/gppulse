@@ -19,7 +19,7 @@ const ROLES = ["gp", "lp", "lender", "banker", "independent_sponsor", "operator"
 const MILESTONES = [
   { threshold: 3, label: "Early Advocate", reward: "Access to the searchable LMM deal database" },
   { threshold: 10, label: "Dealmaker", reward: "Quarterly LMM multiples & terms report" },
-  { threshold: 25, label: "Rainmaker", reward: "Invite to the quarterly subscriber call with the editor" },
+  { threshold: 25, label: "Rainmaker", reward: "First look at new data products" },
   { threshold: 50, label: "Founding Member", reward: "Permanent founding-member credit + first look at new products" },
 ];
 

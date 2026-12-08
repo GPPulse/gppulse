@@ -1,7 +1,8 @@
 // Landing-page copy that is printed twice: by the React components, and by the server in the
 // page's HTML so search engines and AI assistants can read it. One copy, so they cannot drift.
 
-export const EDITOR = { name: "Carl Schlotman", title: "Partner, Eaglehead Capital Management" };
+// The letter is unsigned. Nothing here names who edits it.
+export const EDITOR_BIO = "The GP Pulse is edited by a working lower middle market investor. The letter is unsigned, so the coverage stands on the deals and not on who wrote it. The editor's firm and its live processes are excluded from coverage.";
 
 export const FAQS = [
   {
@@ -26,7 +27,7 @@ export const FAQS = [
   },
   {
     q: "Who writes it?",
-    a: `${EDITOR.name}, ${EDITOR.title.replace(/^Partner/, "partner")}. Software does the gathering overnight. A person writes the Lede, picks what makes the cut, and signs it.`,
+    a: "A working lower middle market private equity investor edits it. The letter is unsigned. Software does the gathering overnight; a person writes the Lede and picks what makes the cut.",
   },
   {
     q: "Can I send you a deal, a process, or a tip?",
@@ -52,7 +53,7 @@ export const PRINCIPLES = [
   {
     n: "03",
     title: "Written by someone who's sat on your side of the table.",
-    body: `${EDITOR.name} is a partner at a lower middle market firm. The Lede is a point of view, tagged with how much conviction is behind it. When the material is thin, it says so instead of manufacturing significance.`,
+    body: `The editor is a partner at a lower middle market firm. The Lede is a point of view, tagged with how much conviction is behind it. When the material is thin, it says so instead of manufacturing significance.`,
   },
   {
     n: "04",
