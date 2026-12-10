@@ -2,7 +2,7 @@
 
 import { ISSUE_LIST, issuePath, sb, SITE } from "./_lib/core.js";
 
-const PAGES = [["/", "daily", "1.0"], ["/archive", "daily", "0.9"], ["/deals", "daily", "0.9"], ["/sponsors", "daily", "0.8"], ["/comps", "daily", "0.8"], ["/pricing", "weekly", "0.8"], ["/funds", "daily", "0.8"], ["/people-moves", "daily", "0.7"], ["/deal-stats", "weekly", "0.6"], ["/about", "monthly", "0.6"], ["/tip", "monthly", "0.4"], ["/referrals", "monthly", "0.3"], ["/privacy", "yearly", "0.2"]];
+const PAGES = [["/", "daily", "1.0"], ["/archive", "daily", "0.9"], ["/deals", "daily", "0.9"], ["/sponsors", "daily", "0.8"], ["/comps", "daily", "0.8"], ["/pricing", "weekly", "0.8"], ["/funds", "daily", "0.8"], ["/people-moves", "daily", "0.7"], ["/deal-stats", "weekly", "0.6"], ["/about", "monthly", "0.6"], ["/tip", "monthly", "0.4"], ["/advertise", "monthly", "0.5"], ["/referrals", "monthly", "0.3"], ["/privacy", "yearly", "0.2"]];
 const x = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export function sitemapXml(issues, today = new Date().toISOString().slice(0, 10)) {

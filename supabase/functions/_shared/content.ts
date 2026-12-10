@@ -147,6 +147,20 @@ export interface NewsletterContentV2 {
   poll_result?: { question: string; options: string[]; counts: number[]; total: number } | null;
   /** What the generator's own check found wrong. Non-empty means the issue is held for the editor. */
   quality_flags?: string[];
+  /** Paid placements that ran with this issue. Set at send time from ad_bookings, never by the generator. */
+  partners?: PartnerUnit[];
+}
+
+/** One paid, labelled placement. See supabase/functions/_shared/partners.ts. */
+export interface PartnerUnit {
+  id: string;
+  advertiser: string;
+  placement: "presenting" | "mid" | "classified";
+  headline: string | null;
+  body: string;
+  cta_text: string | null;
+  cta_url: string;
+  logo_url: string | null;
 }
 
 export function emptyContent(edition: NewsletterContentV2["edition"] = "daily"): NewsletterContentV2 {

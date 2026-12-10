@@ -58,7 +58,7 @@ const NewsletterIssue = () => {
             ) : (
               <>
                 <h1 className="sr-only">{issue.subject}</h1>
-                <IssueView content={issue.parsed} issueNumber={issue.issue_number} date={new Date(issue.sent_at ?? issue.created_at)} />
+                <IssueView issueId={issue.id} content={issue.parsed} issueNumber={issue.issue_number} date={new Date(issue.sent_at ?? issue.created_at)} />
 
                 <div className="mt-12 border-2 border-foreground p-8 bg-secondary">
                   <p className="font-mono text-[11px] uppercase tracking-[0.14em] font-bold mb-2">Get the next one</p>

@@ -5,6 +5,7 @@ import { normalizeContent } from "../_shared/content.ts";
 import { renderIssueEmail } from "../_shared/email.ts";
 import { CONFIG } from "../_shared/config.ts";
 import { pingIndexNow } from "../_shared/indexnow.ts";
+import { type Booking, unitsFor } from "../_shared/partners.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -74,6 +75,18 @@ serve(async (req: Request): Promise<Response> => {
     if (nlErr || !nl) throw new Error(`Newsletter not found: ${nlErr?.message}`);
 
     const content = normalizeContent(nl.content);
+    // Paid placements booked for this morning (Central date). Read at send time, so the generator
+    // never sees them. A failure here never stops the letter: it goes out without the unit.
+    const adDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    let partnersSet = false;
+    if (nl.status !== "sent" && nl.status !== "sending") {
+      try {
+        const { data: bookings, error: adErr } = await supabase.from("ad_bookings").select("*").eq("status", "live").lte("starts_on", adDay).gte("ends_on", adDay);
+        if (adErr) throw new Error(adErr.message);
+        content.partners = unitsFor((bookings ?? []) as Booking[], adDay);
+        partnersSet = true;
+      } catch (e) { console.warn("partners: not loaded, sending without", String(e)); }
+    }
     const issueDate = nl.sent_at ? new Date(nl.sent_at) : new Date();
     const webUrl = `${cfg.siteUrl}/archive/${nl.slug ?? nl.id}`;
 
@@ -84,7 +97,7 @@ serve(async (req: Request): Promise<Response> => {
         unsubscribeUrl: `${cfg.siteUrl}/unsubscribe?token=${s.unsubscribe_token ?? ""}`,
         preferencesUrl: `${cfg.siteUrl}/preferences?token=${s.unsubscribe_token ?? ""}`,
         referralUrl: `${cfg.siteUrl}/?ref=${s.referral_code ?? ""}`,
-        referralCount, firstName: s.first_name,
+        referralCount, firstName: s.first_name, newsletterId: nl.id,
         postalAddress: cfg.postalAddress, editorName: cfg.editorName, editorTitle: cfg.editorTitle, editorView,
       });
 
@@ -148,6 +161,10 @@ serve(async (req: Request): Promise<Response> => {
     // Archive copy (no personal links)
     const archiveHtml = render({ id: "", email: "", first_name: null, referral_code: "", unsubscribe_token: "" }, 0);
     await supabase.from("newsletters").update({ html_content: archiveHtml }).eq("id", nl.id);
+    // Record which placements ran, so the archive page shows them and the partner report can count them.
+    if (partnersSet && (content.partners?.length || (nl.content as { partners?: unknown[] } | null)?.partners?.length)) {
+      await supabase.from("newsletters").update({ content: { ...(nl.content as Record<string, unknown>), partners: content.partners } }).eq("id", nl.id);
+    }
 
     // ---- send -------------------------------------------------------------
     let sent = 0, failed = 0;
