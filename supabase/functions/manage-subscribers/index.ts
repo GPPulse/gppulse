@@ -214,6 +214,40 @@ serve(async (req: Request): Promise<Response> => {
       return json({ message: "Got it. An editor reads every one before anything runs." }, 201);
     }
 
+    // Advertising inquiries from /advertise → ad_inquiries, and a note to the desk.
+    if (action === "ad-inquiry") {
+      const email = String(body.email ?? "").toLowerCase().trim();
+      if (!validEmail(email)) return json({ error: "Enter a valid work email" }, 400);
+      const company = String(body.company ?? "").trim().slice(0, 120);
+      if (company.length < 2) return json({ error: "Tell us which firm this is for" }, 400);
+      if (String(body.url2 ?? "").trim()) return json({ message: "Thanks. We'll be in touch." }, 201); // honeypot
+      const dayAgo = new Date(Date.now() - 86400000).toISOString();
+      const { count } = await supabase.from("ad_inquiries").select("id", { count: "exact", head: true }).eq("email", email).gte("created_at", dayAgo);
+      if ((count ?? 0) >= 3) return json({ error: "We have your note. Reply to any issue if it's urgent." }, 429);
+      const row = {
+        email, company,
+        name: String(body.name ?? "").trim().slice(0, 100) || null,
+        website: String(body.website ?? "").trim().slice(0, 200) || null,
+        interest: ["presenting", "mid", "classified", "not_sure"].includes(body.interest) ? body.interest : "not_sure",
+        budget: String(body.budget ?? "").trim().slice(0, 60) || null,
+        message: String(body.message ?? "").trim().slice(0, 2000) || null,
+      };
+      const { error } = await supabase.from("ad_inquiries").insert(row);
+      if (error) throw error;
+      // Best effort: tell the desk. The inquiry is already saved and shows in the admin Partners tab.
+      const key = Deno.env.get("RESEND_API_KEY");
+      const notify = (Deno.env.get("AD_INQUIRY_NOTIFY") ?? "").trim() || CONFIG.replyTo;
+      if (key && notify) {
+        const esc = (t: string | null) => (t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        fetch("https://api.resend.com/emails", {
+          method: "POST", headers: { Authorization: `Bearer ${key.trim()}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ from: CONFIG.from, to: [notify], reply_to: email, subject: `Advertising inquiry: ${company}`,
+            html: `<p><strong>${esc(company)}</strong> (${esc(row.name)} · ${esc(email)})</p><p>Interest: ${esc(row.interest)} · Budget: ${esc(row.budget) || "not given"} · ${esc(row.website)}</p><p>${esc(row.message).replace(/\n/g, "<br>")}</p>` }),
+        }).catch(() => {});
+      }
+      return json({ message: "Thanks. You'll have the media kit and open dates within one business day." }, 201);
+    }
+
     // ------------------------------------------------------------------ staff
     if (!isInternalCall(req) && !(await getStaff(req, supabase))) return unauthorized(corsHeaders);
 

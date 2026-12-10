@@ -195,3 +195,46 @@ describe("plumbing", () => {
     expect(r).not.toMatch(/^Disallow: \/$/m);
   });
 });
+
+import { sponsorSlug as jsSlug } from "../../api/_lib/core.js";
+import { sponsorSlug as tsSlug } from "@/lib/league";
+import { firmPage } from "../../api/_lib/pages.js";
+import { firmEntries } from "../../api/sitemap.js";
+
+describe("firm pages", () => {
+  const today = new Date("2026-12-09T12:00:00Z");
+  const rows = cleanDeals([
+    { id: "1", sponsor: "Kian Capital Partners", target: "Acme Fasteners", deal_type: "platform", sector: "Industrials", hq_state: "OH", announced_on: "2026-11-03", source: "PR Newswire", source_url: "https://example.com/a", created_at: "2026-11-03" },
+    { id: "2", sponsor: "Kian Capital Partners", target: "Bolt & Nut Co", deal_type: "add-on", platform: "Acme Fasteners", sector: "Industrials", announced_on: "2026-12-01", below_radar: true, source: "Banker tombstone", source_url: "https://example.com/secret", created_at: "2026-12-01" },
+    { id: "3", sponsor: "Other & Sons Equity", target: "Zed <b>Corp</b>", deal_type: "exit", announced_on: "2026-10-01", date_known: false, source: "x", source_url: null, created_at: "2026-10-01" },
+  ]);
+  it("slugs match between the server and the app", () => {
+    for (const n of ["Kian Capital Partners", "Other & Sons Equity", "  O'Neill/Smith, LLC ", "Café Capital"]) expect(jsSlug(n)).toBe(tsSlug(n));
+    expect(jsSlug("Kian Capital Partners")).toBe("kian-capital-partners");
+  });
+  it("prints a firm's deals with its own title, and no source for a deal nobody announced", () => {
+    const p = firmPage("kian-capital-partners", rows, today)!;
+    expect(p.title).toContain("Kian Capital Partners Acquisitions");
+    expect(p.description).toContain("2 lower middle market deals");
+    expect(p.main).toContain("Acme Fasteners");
+    expect(p.main).toContain("No press release");
+    expect(p.main).not.toContain("example.com/secret");
+    expect(p.main).not.toContain("Banker tombstone");
+  });
+  it("escapes names and prints n/d for an unknown date", () => {
+    const p = firmPage("other-and-sons-equity", rows, today)!;
+    expect(p.main).not.toContain("<b>Corp</b>");
+    expect(p.main).toContain("n/d");
+  });
+  it("is null for a firm with nothing on file, and the sitemap lists each firm once", () => {
+    expect(firmPage("nobody-capital", rows, today)).toBeNull();
+    const e = firmEntries(rows);
+    expect(e.map((x: { slug: string }) => x.slug)).toEqual(["kian-capital-partners"]);
+    expect(firmPage("other-and-sons-equity", rows, today)!.robots).toBe("noindex, follow");
+    expect(firmPage("kian-capital-partners", rows, today)!.robots).toBeUndefined();
+    const dirty = cleanDeals([{ id: "9", sponsor: "Continental Aerospace Technologies' sponsor Arcline", target: "T1", deal_type: "add-on", announced_on: "2026-12-01", created_at: "2026-12-01" }]);
+    expect(firmPage(jsSlug("Continental Aerospace Technologies' sponsor Arcline"), dirty, today)).toBeNull();
+    expect(e.find((x: { slug: string }) => x.slug === "kian-capital-partners").latest).toBe("2026-12-01");
+    expect(sitemapXml([], "2026-12-09", e)).toContain("https://thegppulse.com/sponsors/kian-capital-partners");
+  });
+});

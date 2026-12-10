@@ -17,10 +17,12 @@ import {
   FundRow,
   MarketQuote,
   NewsletterContentV2,
+  PartnerUnit,
   RadarItem,
   Scoreboard,
   Stat,
 } from "./content.ts";
+import { partnerLink } from "./partners.ts";
 
 export const escapeHtml = (s: string | null | undefined): string =>
   (s ?? "")
@@ -68,6 +70,8 @@ export interface IssueEmailOptions {
   editorName: string;
   editorTitle: string;
   trackingPixel?: string;
+  /** The issue's id, carried on partner links so a click is counted against the right issue. */
+  newsletterId?: string | null;
   /** The editor's own draft (test send). Shows where each item came from and which are unconfirmed. Never set for subscribers. */
   editorView?: boolean;
 }
@@ -430,6 +434,40 @@ function pollBlock(c: NewsletterContentV2, o: IssueEmailOptions): string {
   return out;
 }
 
+// ---- paid placements -----------------------------------------------------------
+// Always labelled, always boxed apart from the reporting, never in the editor's voice.
+
+function partnerUnits(c: NewsletterContentV2, o: IssueEmailOptions, placement: "presenting" | "mid"): string {
+  const u = (c.partners ?? []).find((x) => x.placement === placement);
+  if (!u) return "";
+  const href = partnerLink(o.siteUrl, u, o.newsletterId);
+  const label = placement === "presenting" ? "Presented by" : "A word from our partner";
+  const logo = u.logo_url ? `<a href="${escapeHtml(href)}"><img src="${escapeHtml(u.logo_url)}" alt="${escapeHtml(u.advertiser)}" height="28" style="height:28px;width:auto;display:block;margin:0 0 10px 0;"></a>` : "";
+  return `
+  <tr><td style="${RULE_MARK}padding:20px 24px;background-color:${SOFT};">
+    <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;margin-bottom:10px;">${label} ${escapeHtml(u.advertiser)}</div>
+    ${logo}
+    ${u.headline ? `<div style="font-family:${SANS};font-size:17px;line-height:1.35;font-weight:700;color:${INK};margin:0 0 6px 0;"><a href="${escapeHtml(href)}" style="color:${INK};text-decoration:none;">${escapeHtml(u.headline)}</a></div>` : ""}
+    <div style="font-family:${SANS};font-size:14px;line-height:1.6;color:${BODY};">${escapeHtml(u.body)}</div>
+    <div style="margin-top:12px;"><a href="${escapeHtml(href)}" style="display:inline-block;background-color:${INK};color:#ffffff;font-family:${SANS};font-size:13px;font-weight:700;text-decoration:none;padding:9px 16px;border-radius:6px;">${escapeHtml(u.cta_text || "Learn more")} &rarr;</a></div>
+  </td></tr>`;
+}
+
+function classifieds(c: NewsletterContentV2, o: IssueEmailOptions): string {
+  const list = (c.partners ?? []).filter((x) => x.placement === "classified");
+  if (!list.length) return "";
+  const rows = list.map((u) => {
+    const href = partnerLink(o.siteUrl, u, o.newsletterId);
+    return `<div style="font-family:${SANS};font-size:13px;line-height:1.55;color:${BODY};margin-top:8px;"><a href="${escapeHtml(href)}" style="color:${INK};font-weight:700;text-decoration:underline;">${escapeHtml(u.headline || u.advertiser)}</a>: ${escapeHtml(u.body)}</div>`;
+  }).join("");
+  return `
+  <tr><td style="${RULE_MARK}padding:20px 24px;">
+    <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;">Classifieds · paid</div>
+    ${rows}
+    <div style="font-family:${SANS};font-size:11px;color:${FAINT};margin-top:10px;"><a href="${escapeHtml(o.siteUrl)}/advertise" style="color:${FAINT};text-decoration:underline;">Put your firm in front of this list</a></div>
+  </td></tr>`;
+}
+
 // ---- whole issue -------------------------------------------------------------
 
 export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): string {
@@ -445,8 +483,10 @@ export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): 
   // First block sits directly under the ticker/masthead rule: drop its top rule.
   const blocks = [
     editorsNote(c, o, greeting),
+    partnerUnits(c, o, "presenting"),
     belowRadar(c.below_radar, o.editorView),
     dealTracker(c.deal_tracker, weekly, o.editorView),
+    partnerUnits(c, o, "mid"),
     editorItems("On the Market", "processes we're hearing about", c.on_the_market, "outline", true),
     scoreboard(c.scoreboard, weekly),
     fundTracker(c.fund_tracker, weekly, o.editorView),
@@ -458,6 +498,7 @@ export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): 
     theRead(c),
     editorItems("Jobs", "open seats in the LMM", c.jobs, "secondary"),
     pollBlock(c, o),
+    classifieds(c, o),
     closing,
     sendUsYourClosing(c, o),
     referralBlock(o),

@@ -20,6 +20,8 @@ const Tip = lazy(() => import("./pages/Tip"));
 const Comps = lazy(() => import("./pages/Comps"));
 const Pricing = lazy(() => import("./pages/Pricing"));
 const Sponsors = lazy(() => import("./pages/Sponsors"));
+const SponsorFirm = lazy(() => import("./pages/SponsorFirm"));
+const Advertise = lazy(() => import("./pages/Advertise"));
 const Vote = lazy(() => import("./pages/Vote"));
 const Privacy = lazy(() => import("./pages/Privacy"));
 const NotFound = lazy(() => import("./pages/NotFound"));
@@ -52,6 +54,8 @@ const App = () => (
           <Route path="/comps" element={<Comps />} />
           <Route path="/pricing" element={<Pricing />} />
           <Route path="/sponsors" element={<Sponsors />} />
+          <Route path="/sponsors/:slug" element={<SponsorFirm />} />
+          <Route path="/advertise" element={<Advertise />} />
           <Route path="/vote" element={<Vote />} />
           <Route path="/privacy" element={<Privacy />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}

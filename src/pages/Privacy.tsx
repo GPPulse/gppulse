@@ -19,7 +19,7 @@ const sections: { h: string; p: string[] }[] = [
     h: "What we do with it",
     p: [
       "Send you The GP Pulse and, if you opted in, sector deal alerts. That's the whole list.",
-      "We don't sell, rent or share subscriber data with anyone. If we ever run a sponsored placement, the sponsor gets aggregate numbers (how many readers, open rate), never a list.",
+      "We don't sell, rent or share subscriber data with anyone. When an issue carries a paid placement, the advertiser gets counts (how many readers received, opened and clicked it), never a list and never a name.",
       "Aggregate, anonymized statistics (\"readership is 40% GPs, 20% lenders\") may be shared publicly.",
     ],
   },
@@ -56,7 +56,7 @@ const sections: { h: string; p: string[] }[] = [
     h: "Not advice, and conflicts",
     p: [
       "The GP Pulse is news and commentary. Nothing in it is investment, legal or tax advice, and nothing in it is an offer to buy or sell anything.",
-      `The editor is a partner at an active private equity firm. Deals and processes that firm is party to are excluded from coverage while they're live. The newsletter doesn't take payment for placement.`,
+      `The editor is a partner at an active private equity firm. Deals and processes that firm is party to are excluded from coverage while they're live. Coverage is never for sale: advertising is labelled, boxed apart from the reporting, and an advertiser has no say in what is covered.`,
     ],
   },
   {
