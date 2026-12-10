@@ -1,3 +1,4 @@
+import { channelOf } from "@/lib/attribution";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
@@ -78,7 +79,7 @@ export function useAnalyticsSubscribers() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("subscribers")
-        .select("subscribed_at, status")
+        .select("subscribed_at, status, source")
         .order("subscribed_at", { ascending: true });
 
       if (error) throw error;
@@ -111,7 +112,18 @@ export function useAnalyticsSubscribers() {
         })
       );
 
-      return { total, activeCount, unsubscribedCount, growth };
+      // Signups by channel (utm_source carried on the signup's source), last 30 days and all time.
+      const monthAgo = new Date(Date.now() - 30 * 86400000).toISOString();
+      const by = new Map<string, { channel: string; all: number; recent: number; active: number }>();
+      for (const sub of (data || []) as { subscribed_at: string; status: string; source?: string | null }[]) {
+        const channel = channelOf(sub.source);
+        const e = by.get(channel) ?? { channel, all: 0, recent: 0, active: 0 };
+        e.all++; if (sub.subscribed_at >= monthAgo) e.recent++; if (sub.status === "active") e.active++;
+        by.set(channel, e);
+      }
+      const channels = [...by.values()].sort((a, b) => b.recent - a.recent || b.all - a.all);
+
+      return { total, activeCount, unsubscribedCount, growth, channels };
     },
   });
 }
