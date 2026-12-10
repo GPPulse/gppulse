@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import { CONFIG } from "../_shared/config.ts";
+import { inSendWindow, SEND_WINDOW } from "../_shared/issue-day.ts";
 
 // Pipeline entry point. Two ways to drive it:
 //
@@ -57,6 +58,8 @@ serve(async (req: Request): Promise<Response> => {
   const body = await req.json().catch(() => ({}));
   const mode: string = body?.mode ?? "full";
   const autoSend = (Deno.env.get("AUTO_SEND") ?? "false").toLowerCase() === "true";
+  // A person started this: an editor signed in to the admin page, or a workflow run by hand.
+  const byHand = Boolean(body?.late_ok) || !isInternalCall(req);
 
   /** Find the issue the morning send should go out with. */
   const findSendable = async () => {
@@ -130,9 +133,20 @@ serve(async (req: Request): Promise<Response> => {
       case "send-newsletter": {
         const issue = await findSendable();
         if (!issue) { step.status = "skipped"; step.message = autoSend ? `nothing to send (no approved issue and no draft built in the last ${MAX_DRAFT_AGE_HOURS} hours)` : "no approved issue — approve today's draft in the Editor's Desk, or set AUTO_SEND=true"; step.completedAt = new Date().toISOString(); return { step }; }
+        // A draft is only auto-sent in the morning. A scheduler that fires the morning send in the
+        // evening (GitHub did, on 2026-12-09) would otherwise mail tomorrow's issue tonight.
+        // Approved issues and sends started by hand (late_ok) are not held to the window.
+        if (issue.status === "draft" && !byHand && !inSendWindow()) {
+          step.status = "skipped";
+          step.message = `outside the morning send window (${SEND_WINDOW.from}am to ${SEND_WINDOW.until}am Central): draft #${issue.issue_number} was not sent. To send it now, run the send by hand.`;
+          step.completedAt = new Date().toISOString();
+          return { step, extra: { held_for_window: true } };
+        }
         return finish(await call(supabaseUrl, serviceKey, "send-newsletter", { newsletter_id: issue.id }), { newsletter_id: issue.id });
       }
       case "send-deal-alerts": {
+        // No alerts for an issue the window held back: they belong with the morning send.
+        if (!byHand && !inSendWindow() && body.run_mode === "send") { step.status = "skipped"; step.message = "outside the morning send window"; step.completedAt = new Date().toISOString(); return { step }; }
         const { data: issue } = await supabase.from("newsletters").select("id").in("status", ["approved", "scheduled", "sending", "sent"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
         if (!issue) { step.status = "skipped"; step.message = "no issue"; step.completedAt = new Date().toISOString(); return { step }; }
         return finish(await call(supabaseUrl, serviceKey, "send-deal-alerts", { newsletter_id: issue.id }));

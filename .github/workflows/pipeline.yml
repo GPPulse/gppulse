@@ -36,6 +36,7 @@ jobs:
       FN: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/daily-newsletter-pipeline
       SECRET: ${{ secrets.PIPELINE_SECRET }}
       ANON: ${{ secrets.SUPABASE_ANON_KEY }}
+      LATE_OK: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Decide mode
         id: mode
@@ -58,6 +59,9 @@ jobs:
           # usage: ./step.sh <step> [extra-json-fields]
           set -o pipefail
           extra="${2:-}"
+          # A run a person starts may send at any hour. A scheduled run may not: GitHub has fired
+          # the morning send cron in the evening, and the function holds a draft outside the morning.
+          [ "$LATE_OK" = "true" ] && extra="\"late_ok\":true${extra:+,$extra}"
           body="{\"mode\":\"step\",\"step\":\"$1\",\"run_id\":\"$RUN_ID\",\"run_mode\":\"$RUN_MODE\"${extra:+,$extra}}"
           code=$(curl -sS -o out.json -w '%{http_code}' --max-time 300 -X POST "$FN" \
             -H "Content-Type: application/json" -H "x-pipeline-secret: $SECRET" -H "Authorization: Bearer $ANON" -d "$body")
