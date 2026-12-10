@@ -1,6 +1,6 @@
 // What each public page says, as HTML and structured data. See core.js for why.
 
-import { cleanDeals, crumbs, deadline, DEAL_TYPE, esc, fmtMillions, fmtMultiple, FUND_STATUS, ISSUE_LIST, issuePath, longDate, ORG, rankSponsors, safeUrl, sb, shortDate, SITE } from "./core.js";
+import { cleanDeals, crumbs, deadline, DEAL_TYPE, esc, fmtMillions, fmtMultiple, FUND_STATUS, ISSUE_LIST, issuePath, longDate, ORG, rankSponsors, safeUrl, sb, shortDate, SITE, isFirmName, sponsorSlug } from "./core.js";
 import { AD_PLACEMENTS, AD_RULES, AD_WHO, EDITOR_BIO, FAQS, PRINCIPLES, TITLES } from "./copy.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -219,13 +219,53 @@ async function sponsors() {
   const rows = all.filter((x) => x.date && x.date >= cutoff);
   const lines = rankSponsors(rows);
   const d = "The most active lower middle market private equity sponsors, ranked by platforms, add-ons and exits in The GP Pulse deal tracker over the last 90 days.";
-  const table = lines.length ? `<table><thead><tr><th>#</th><th>Sponsor</th><th>Deals</th><th>Platforms</th><th>Add-ons</th><th>Exits</th><th>Only here</th><th>Companies</th></tr></thead><tbody>${lines.slice(0, 150).map((l, i) => `<tr><td>${i + 1}</td><td>${esc(l.sponsor)}</td><td>${l.deals.length}</td><td>${l.platforms || ""}</td><td>${l.addOns || ""}</td><td>${l.exits || ""}</td><td>${l.quiet || ""}</td><td>${l.deals.slice(0, 6).map((x) => esc(x.target)).join(", ")}</td></tr>`).join("")}</tbody></table>` : "<p>No tracked deals in the window yet.</p>";
+  const table = lines.length ? `<table><thead><tr><th>#</th><th>Sponsor</th><th>Deals</th><th>Platforms</th><th>Add-ons</th><th>Exits</th><th>Only here</th><th>Companies</th></tr></thead><tbody>${lines.slice(0, 150).map((l, i) => `<tr><td>${i + 1}</td><td>${isFirmName(l.sponsor) ? `<a href="/sponsors/${sponsorSlug(l.sponsor)}">${esc(l.sponsor)}</a>` : esc(l.sponsor)}</td><td>${l.deals.length}</td><td>${l.platforms || ""}</td><td>${l.addOns || ""}</td><td>${l.exits || ""}</td><td>${l.quiet || ""}</td><td>${l.deals.slice(0, 6).map((x) => esc(x.target)).join(", ")}</td></tr>`).join("")}</tbody></table>` : "<p>No tracked deals in the window yet.</p>";
   return {
     path: "/sponsors", title: TITLES["/sponsors"], description: d,
     main: `<p class="k">Sponsors</p><h1>Who is actually doing deals in the lower middle market.</h1><p>Sponsors ranked by the deals in our tracker over the last 90 days: platforms, add-ons and exits, including the ones that never got a press release. Counts are deals we found, not deals done; a quiet firm may simply announce less.</p>${lines.length ? `<p><strong>${rows.length}</strong> deals tracked across <strong>${lines.length}</strong> sponsors; <strong>${lines.filter((l) => l.deals.length >= 2).length}</strong> with two or more.</p>` : ""}${table}`,
     jsonld: [webPage("CollectionPage", "/sponsors", "Most active lower middle market sponsors", d), dataset("/sponsors", "Most active lower middle market PE sponsors, trailing 90 days", d, ["Sponsor", "Deals tracked", "Platforms", "Add-ons", "Exits", "Deals with no press release"]), crumbs([["Home", "/"], ["Sponsors", "/sponsors"]])],
     cache: 600,
   };
+}
+
+// One page per firm: every deal of theirs in the tracker. These answer the searches people
+// actually type ("<firm> acquisitions", "<firm> portfolio companies 2026").
+export function firmPage(slug, all, today = new Date()) {
+  const line = rankSponsors(all).find((l) => sponsorSlug(l.sponsor) === slug);
+  if (!line || !isFirmName(line.sponsor)) return null;
+  const name = line.sponsor;
+  const deals = [...line.deals].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+  const year = today.getUTCFullYear();
+  const thisYear = deals.filter((x) => (x.date ?? "").startsWith(String(year))).length;
+  const sectors = [...deals.reduce((m, x) => (x.sector && x.sector !== "Other" ? m.set(x.sector, (m.get(x.sector) ?? 0) + 1) : m), new Map()).entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
+  const latest = deals.find((x) => x.date);
+  const path = `/sponsors/${slug}`;
+  const n = deals.length;
+  const mix = [[line.platforms, "platform"], [line.addOns, "add-on"], [line.exits, "exit"]].filter(([c]) => c).map(([c, w]) => `${c} ${w}${c === 1 ? "" : "s"}`).join(", ");
+  const d = `${name}: ${n} lower middle market deal${n === 1 ? "" : "s"} tracked by The GP Pulse${mix ? ` (${mix})` : ""}${latest ? `, most recently ${latest.target} in ${longDate(latest.date, { month: "long", year: "numeric" })}` : ""}.`;
+  const rows = deals.map((x) => `<tr><td>${x.date ? esc(shortDate(x.date)) : "n/d"}</td><td>${esc(DEAL_TYPE[x.deal_type] ?? "Deal")}</td><td>${esc(x.target)}${x.platform ? ` <span class="m">add-on to ${esc(x.platform)}</span>` : ""}</td><td>${esc(x.sector ?? "")}</td><td>${esc(x.hq_state ?? "")}</td><td>${fmtMillions(x.enterprise_value_millions)}</td><td>${x.below_radar ? "No press release" : link(x.source_url, x.source ?? "")}</td></tr>`).join("");
+  const main = `<p class="k"><a href="/sponsors">Sponsors</a></p><h1>${esc(name)}: acquisitions and exits</h1>
+<p>The GP Pulse has tracked <strong>${n}</strong> deal${n === 1 ? "" : "s"} by ${esc(name)}${mix ? `: ${mix}` : ""}.${thisYear ? ` ${thisYear} ${thisYear === 1 ? "is" : "are"} dated ${year}.` : ""}${line.quiet ? ` ${line.quiet} had no press release.` : ""}${sectors.length ? ` Most are in ${esc(sectors.join(", "))}.` : ""} Counts are deals we found, not every deal the firm has done.</p>
+<table><thead><tr><th>Date</th><th>Type</th><th>Company</th><th>Sector</th><th>State</th><th>EV</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table>
+<p>Enterprise value appears only when a party disclosed it. A date of n/d means the deal was found on the firm's site with no date on it.</p>
+<p><a href="/#subscribe"><strong>Get the next ${esc(name)} deal the morning we find it.</strong></a> The GP Pulse is a free weekday briefing on lower middle market private equity; subscribers can follow a firm and get a note when it does a deal.</p>
+<p>See also: <a href="/sponsors">most active sponsors</a>, <a href="/deals">the full deal tracker</a>, <a href="/comps">disclosed multiples</a>.</p>`;
+  return {
+    path, title: `${name} Acquisitions and Portfolio Activity ${year} | The GP Pulse`.slice(0, 110), description: d.slice(0, 300), main,
+    // One deal is too thin a page to ask a search engine to index; it still works for readers.
+    ...(n < 2 ? { robots: "noindex, follow" } : {}),
+    jsonld: [
+      webPage("CollectionPage", path, `${name}: acquisitions and exits`, d, { about: { "@type": "Organization", name } }),
+      { "@context": CTX, "@type": "ItemList", name: `${name} deals`, numberOfItems: n, itemListElement: deals.slice(0, 50).map((x, i) => ({ "@type": "ListItem", position: i + 1, name: `${name} ${x.deal_type === "exit" ? "exits" : x.deal_type === "add-on" ? "adds on" : "acquires"} ${x.target}` })) },
+      crumbs([["Home", "/"], ["Sponsors", "/sponsors"], [name, path]]),
+    ],
+    cache: 900,
+  };
+}
+async function firm(slug) {
+  const rows = await sb(`${DEAL_COLS}&limit=2000`);
+  if (!rows) return { soft: true };
+  return firmPage(slug, cleanDeals(rows));
 }
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
@@ -313,10 +353,15 @@ export async function render(path) {
       const r = await issue(slug);
       if (r?.soft) soft = true; else page = r;
     }
+    const f = /^\/sponsors\/([a-z0-9-]{2,80})$/.exec(p);
+    if (f) {
+      const r = await firm(f[1]);
+      if (r?.soft) soft = true; else page = r;
+    }
   }
   if (page) return { status: 200, page };
   if (soft) {
-    return { status: 200, page: { path: p, title: "The GP Pulse", description: SITE.description, robots: "noindex, follow", main: `<h1>The GP Pulse</h1><p>This issue is loading. If it does not appear, <a href="/archive">see the archive</a>.</p>`, cache: 0 } };
+    return { status: 200, page: { path: p, title: "The GP Pulse", description: SITE.description, robots: "noindex, follow", main: `<h1>The GP Pulse</h1><p>This page is loading. If it does not appear, <a href="/archive">see the archive</a>.</p>`, cache: 0 } };
   }
   return {
     status: 404,
