@@ -20,6 +20,7 @@ import { cleanSubject, findForwarded } from "./forwarded.ts";
 import { cleanUrl, extractReads, pageFacts, publisherFromHost, resolve } from "../_shared/reading.ts";
 import { CONFIG } from "../_shared/config.ts";
 import { deskAction } from "./desk.ts";
+import { editorInbox } from "../_shared/desk.ts";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 const forwarders = (env("WATCH_FORWARDERS") || "cschlotman@littlejohncapital.com").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
@@ -104,15 +105,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const desk = CONFIG.replyTo.toLowerCase();
   if (toList.some((t) => t.includes(desk))) {
     const action = deskAction({ from: envelope, subject, headers: email.headers ?? {} });
+    const inbox = await editorInbox();
     if (action === "unsubscribe") {
       await db(`subscribers?email=eq.${encodeURIComponent(envelope)}&status=eq.active`, { method: "PATCH", body: JSON.stringify({ status: "unsubscribed", unsubscribed_at: new Date().toISOString() }) });
-    } else if (action === "forward" && CONFIG.editorInbox.toLowerCase() !== desk && !/@in\.thegppulse\.com$/i.test(CONFIG.editorInbox)) {
+    } else if (action === "forward" && !/@in\.thegppulse\.com$/i.test(inbox)) {
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST",
         // Resend retries a webhook it did not get an answer to; the key keeps a retry from mailing twice.
         headers: { authorization: `Bearer ${env("RESEND_API_KEY").trim()}`, "content-type": "application/json", "idempotency-key": `desk-${messageId}`.slice(0, 250) },
         body: JSON.stringify({
-          from: CONFIG.from, to: [CONFIG.editorInbox], reply_to: envelope,
+          from: CONFIG.from, to: [inbox], reply_to: envelope,
           subject: `Reader: ${subject}`.slice(0, 200),
           text: `From: ${display ? `${display} ` : ""}<${envelope}>\nReply to this email to answer them directly.\n\n${fullText.slice(0, 20000)}`,
           tags: [{ name: "kind", value: "desk" }],

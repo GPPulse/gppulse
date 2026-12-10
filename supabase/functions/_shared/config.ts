@@ -25,9 +25,6 @@ export const CONFIG = {
   siteUrl,
   from: env("NEWSLETTER_FROM") ?? "The GP Pulse <pulse@mail.thegppulse.com>",
   replyTo,
-  // Where the desk's own mail goes (draft previews, held-issue alerts, readers' replies passed
-  // on by inbound-email). Set EDITOR_INBOX as a function secret; it is never written in the repo.
-  editorInbox: env("EDITOR_INBOX") ?? replyTo,
   // Send ramp for a young sending domain: an issue goes to at most this many readers, or to
   // 1.5x the largest send of the last two weeks, whichever is higher. See _shared/ramp.ts.
   sendFloor: Number(env("SEND_RAMP_FLOOR") ?? 200) || 200,
