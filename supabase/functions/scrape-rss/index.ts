@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
+import { unwrapRedirect } from "../_shared/links.ts";
 
 // Credit-free content source. Reads every active feed in rss_feeds, pulls items from the
 // last N days, optionally fetches the linked page for fuller text, and drops new URLs into
@@ -128,11 +129,15 @@ serve(async (req: Request): Promise<Response> => {
 
       const recent = items.filter((i) => !i.published || i.published.getTime() >= cutoff).slice(0, MAX_ITEMS_PER_FEED);
       if (recent.length) {
-        const urls = recent.map((i) => i.link);
+        // A click-tracker link (Bing News) is stored as the publisher's own address. Rows saved
+        // before this change hold the tracker address, so both spellings count as seen.
+        const tracked = new Map<string, string>();
+        for (const i of recent) { const direct = unwrapRedirect(i.link); if (direct) { tracked.set(direct, i.link); i.link = direct; } }
+        const urls = [...recent.map((i) => i.link), ...tracked.values()];
         const { data: existing } = await supabase.from("scraped_content").select("url").in("url", urls);
         const seen = new Set((existing ?? []).map((x: { url: string }) => x.url));
         for (const it of recent) {
-          if (seen.has(it.link)) continue;
+          if (seen.has(it.link) || seen.has(tracked.get(it.link) ?? "")) continue;
           let content = it.summary;
           if (feed.fetch_article && articleFetches < MAX_ARTICLE_FETCHES) {
             articleFetches++;

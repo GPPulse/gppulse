@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { aiConfigured, chat, HOUSE_STYLE, parseJSON } from "../_shared/ai.ts";
 import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import { CONFIG } from "../_shared/config.ts";
+import { editorInbox } from "../_shared/desk.ts";
 import { normalizeContent } from "../_shared/content.ts";
 import { publishPost, rejectPost, XKeys } from "../_shared/x.ts";
 
@@ -118,7 +119,7 @@ ALSO write "linkedin": one LinkedIn post for The GP Pulse company page. It is un
         await fetch("https://api.resend.com/emails", {
           method: "POST", headers: { Authorization: `Bearer ${resendKey.trim()}`, "Content-Type": "application/json" },
           body: JSON.stringify({
-            from: CONFIG.from, to: [CONFIG.replyTo], subject: `LinkedIn post for issue #${issue.issue_number}, ready to paste`,
+            from: CONFIG.from, to: [await editorInbox()], subject: `LinkedIn post for issue #${issue.issue_number}, ready to paste`,
             text: `${linkedin}\n\n---\nWritten from this morning's issue. Edit freely; nothing is posted for you.`,
             html: `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#111827;max-width:560px;"><p style="font-size:12px;color:#6b7280;">Copy everything between the lines into LinkedIn. Written from this morning's issue; edit freely. Nothing is posted for you.</p><hr style="border:none;border-top:1px solid #e5e7eb;">${linkedin.split(/\n\n/).map((para) => `<p>${esc(para).replace(/\n/g, "<br>")}</p>`).join("")}<hr style="border:none;border-top:1px solid #e5e7eb;"></div>`,
             tags: [{ name: "kind", value: "linkedin_draft" }],
