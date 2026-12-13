@@ -8,6 +8,7 @@ The lower middle market, every weekday morning. A Vite + React front end (Vercel
 |---|---|---|
 | 5:00pm | Scrape firm newsrooms, wires, trades; AI-classify; drop mega-caps and non-NA items | `scrape-*`, `process-content` |
 | 5:05pm | Extract structured deals/funds (disclosed figures only), write the Lede, subject, "why it matters", deal takes, By the numbers, The Read | `generate-newsletter` |
+| 5:10pm | The writers' desk works on that draft in four short stages: report out the best deals, rewrite the Lede and takes from the reporting, cut what repeats, pick the subject line | `edit-desk` (steps `desk-report`, `desk-write`, `desk-edit`, `desk-headline`) |
 | evening | Editor opens `/admin` → **Desk**, edits the Lede, cuts what doesn't belong, adds *On the market* / *Overheard* items, clicks **Approve for 6am** | — |
 | 5:00am (6 ET) | Send the approved issue; log a `sent` event per recipient | `daily-newsletter-pipeline` mode=`send` → `send-newsletter` |
 | all day | Opens, clicks, bounces, complaints arrive from Resend | `resend-webhook` |
@@ -87,6 +88,18 @@ Times are UTC: `22:00 UTC` = 5pm CDT build, `11:00 UTC` = 6am EDT send. Shift bo
 
 ## Voice
 `HOUSE_STYLE` in `supabase/functions/_shared/ai.ts` is the single source of truth for how the model writes: direct, numbers first, conviction-tagged, banned-word list, no invented figures. Edit it there and every section follows.
+
+## The writers' desk
+The first writing pass sees a headline and a one-line summary per deal, so on its own it restates them. `edit-desk` runs after it, on the draft:
+
+1. **Report** picks four deals (five on Friday) and builds a packet on each: the text of the announcement itself, facts from a web search (only sentences the search tied to a source are kept), and the sponsor's earlier deals in the tracker.
+2. **Write** turns the Lede into one reported story (150 to 250 words, 180 to 320 on Friday) and writes a take for each reported deal. A take runs only if it adds something the item does not already say. Any figure that is not in the packets is taken out.
+3. **Edit** is a second pass whose only job is cutting: takes that repeat their own item, one sentence frame used three times, bookkeeping showing through ("the sector-pace table", "its file shows"), a paragraph that reads a table aloud. The editor may not add a name or a figure. Then the tracker is tiered: the lead and up to four deals with a take run in full (six on Friday), the rest as one line each under "In brief".
+4. **Headline** writes a dozen subject lines, scores them against fixed rules (names a company, has a verb, is not a tally, does not open like yesterday's), and runs the best. The kind of subject that ran is saved as `subject_type`; `select * from headline_performance` gives open rate by kind.
+
+The rules are in `_shared/desk.ts` and are unit tested against issue #28. The desk never holds an issue: a stage that fails is logged as skipped and the draft goes out as it stood. What the desk worked from and what it changed is in the `issue_desk` table (staff only), including the draft as it was before, so the two versions can be compared. Web search uses Anthropic's search tool and must be enabled for the API account; without it the packets hold the announcement and the tracker history only.
+
+Switches: `DESK=off` turns the desk off; `DESK_WEB_RESEARCH=off` keeps it but skips the web search.
 
 ## Local dev
 ```sh

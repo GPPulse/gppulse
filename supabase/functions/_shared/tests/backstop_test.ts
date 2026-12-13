@@ -33,5 +33,9 @@ Deno.test("a failed scrape or classifier does not block the draft; the generator
   const err = { name: "generate-newsletter", status: "error" };
   assertEquals(nextStep([...upTo, err, err], fresh), { name: "generate-newsletter" });
   assertEquals(nextStep([...upTo, err, err, err], fresh), "failed");
-  assertEquals(nextStep([...upTo, err, ok("generate-newsletter")], fresh), "done");
+  // Once the draft exists the writers' desk gets one try per stage, and a stage that failed is not a failed build.
+  const built = [...upTo, err, ok("generate-newsletter")];
+  assertEquals(nextStep(built, fresh), { name: "desk-report" });
+  assertEquals(nextStep([...built, ok("desk-report"), { name: "desk-write", status: "skipped" }], fresh), { name: "desk-edit" });
+  assertEquals(nextStep([...built, ok("desk-report"), ok("desk-write"), { name: "desk-edit", status: "error" }, ok("desk-headline")], fresh), "done");
 });

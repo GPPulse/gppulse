@@ -7,6 +7,7 @@ export const FRESH_HOURS = 16;          // a draft newer than this is tonight's 
 export const TICK_BUDGET_MS = 35_000;   // start another step only inside this much of the tick
 export const STEP_TIMEOUT_MS = 105_000; // stop waiting for one step after this; the step itself may carry on
 const MAX_GENERATE_TRIES = 3;
+const DESK = ["desk-report", "desk-write", "desk-edit", "desk-headline"];
 const MAX_CLASSIFY_BATCHES = 160;
 
 export const chicago = (d: Date) => {
@@ -32,7 +33,11 @@ export function nextStep(steps: Step[], classify: { batches: number; done: boole
   if ((!pc && !classify.done) || (pc && pc.status !== "error" && remaining > 0 && !classify.done && classify.batches < MAX_CLASSIFY_BATCHES)) return { name: "process-content", limit: 8 };
   if (!has("generate-gp-index")) return { name: "generate-gp-index" };
   const gens = steps.filter((s) => s.name === "generate-newsletter");
-  if (gens.some((s) => s.status === "success")) return "done";
+  if (gens.some((s) => s.status === "success")) {
+    // The writers' desk, one try per stage. A stage that failed is not retried and never fails the build.
+    for (const d of DESK) if (!has(d)) return { name: d };
+    return "done";
+  }
   if (gens.length >= MAX_GENERATE_TRIES) return "failed";
   return { name: "generate-newsletter" };
 }

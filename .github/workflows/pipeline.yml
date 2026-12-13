@@ -20,7 +20,7 @@ on:
         description: "Rebuild even if a draft exists today (true/false)"
         default: "false"
       step:
-        description: "Run a single step instead (e.g. send-test, reprocess-form-d, scrape-rss, discover-sources)"
+        description: "Run a single step instead (e.g. send-test, reprocess-form-d, scrape-rss, discover-sources, desk-report, desk-write, desk-edit, desk-headline)"
         default: ""
       test_email:
         description: "For step=send-test: where to send the latest issue"
@@ -119,6 +119,10 @@ jobs:
           # The weekly index goes first: Friday's week-in-review issue reads this week's narrative from it.
           ./step.sh generate-gp-index || true
           ./step.sh generate-newsletter "\"force\":${{ github.event.inputs.force || 'false' }}"
+          # The writers' desk: report out the best deals, rewrite the Lede and takes from that reporting,
+          # cut what repeats, pick the subject line. Each stage is optional. If one fails the draft
+          # as it stood still goes out, so none of them may fail the run.
+          for stage in desk-report desk-write desk-edit desk-headline; do ./step.sh "$stage" || echo "::warning::$stage did not finish; the draft stands as it was"; done
 
       - name: Weekend Reading (Saturday)
         if: github.event.inputs.step == '' && steps.mode.outputs.mode == 'weekend'
