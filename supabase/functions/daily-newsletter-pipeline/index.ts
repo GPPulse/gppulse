@@ -17,7 +17,8 @@ import { inSendWindow, SEND_WINDOW } from "../_shared/issue-day.ts";
 //     small queues; for a full nightly build prefer the step mode.
 //
 // Steps: discover-sources · scrape-rss · scrape-form-d · scrape-pe-sources · scrape-industry-news · scrape-people-moves ·
-//        process-content · generate-newsletter · generate-gp-index · send-newsletter · send-deal-alerts ·
+//        process-content · generate-newsletter · desk-report · desk-write · desk-edit · desk-headline ·
+//        generate-gp-index · send-newsletter · send-deal-alerts ·
 //        social-generate · social-post
 
 /** Auto-send never mails a draft older than this. The evening build to the morning send is about 13 hours. */
@@ -102,6 +103,18 @@ serve(async (req: Request): Promise<Response> => {
       case "social-generate": return finish(await call(supabaseUrl, serviceKey, "social-x", { action: "generate" }));
       case "social-post": return finish(await call(supabaseUrl, serviceKey, "social-x", { action: "post", dry: Boolean(body.dry) }));
       case "generate-newsletter": return finish(await call(supabaseUrl, serviceKey, "generate-newsletter", { force: Boolean(body.force) }));
+      // The writers' desk works on the draft generate-newsletter just built: four short stages, each its own call.
+      case "desk-report": case "desk-write": case "desk-edit": case "desk-headline":
+      {
+        // A desk stage that fails is logged as skipped, never as an error: the draft stands as it
+        // was, and a build with a draft is a good build whatever the desk managed.
+        const res = await call(supabaseUrl, serviceKey, "edit-desk", { stage: name.slice(5), force: Boolean(body.force) });
+        if (res.ok) return finish(res);
+        step.status = "skipped"; step.message = `desk stage did not finish (${res.error ?? "no answer"}); the draft stands as it was`;
+        step.completedAt = new Date().toISOString();
+        console.log(`[pipeline] ${name}: ${step.message}`);
+        return { step };
+      }
       case "generate-weekend": {
         // Saturday's Weekend Reading. Reports whether an issue was built so the caller knows whether to send.
         const res = await call(supabaseUrl, serviceKey, "generate-weekend", { force: Boolean(body.force) });
@@ -188,7 +201,7 @@ serve(async (req: Request): Promise<Response> => {
   try {
     const seq: string[] = [];
     if (["full", "scrape", "full-send"].includes(mode)) seq.push("scrape-rss", "scrape-form-d", "scrape-pe-sources", "scrape-industry-news", "scrape-people-moves", "process-content");
-    if (["full", "full-send"].includes(mode)) seq.push("generate-newsletter", "generate-gp-index");
+    if (["full", "full-send"].includes(mode)) seq.push("generate-newsletter", "desk-report", "desk-write", "desk-edit", "desk-headline", "generate-gp-index");
     if (["send", "full-send"].includes(mode)) seq.push("send-newsletter", "send-deal-alerts");
     for (const name of seq) {
       if (name === "process-content") {

@@ -118,10 +118,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
       break;
     }
     const name = next.name;
-    const maxTries = name === "generate-newsletter" ? 3 : 2;
+    const maxTries = name === "generate-newsletter" ? 3 : name.startsWith("desk-") ? 1 : 2;
     if (name !== "process-content" && (attempts[name] ?? 0) >= maxTries) {
       const at = new Date().toISOString();
-      await supabase.from("pipeline_runs").update({ steps: [...steps, { name, status: "error", message: `backstop: no answer after ${maxTries} tries`, startedAt: at, completedAt: at }], success: false, completed_at: at }).eq("id", runId);
+      // A desk stage that never answered is skipped, not failed: the draft is built either way.
+      if (name.startsWith("desk-")) await supabase.from("pipeline_runs").update({ steps: [...steps, { name, status: "skipped", message: `backstop: no answer after ${maxTries} tries; the draft stands as it was`, startedAt: at, completedAt: at }] }).eq("id", runId);
+      else await supabase.from("pipeline_runs").update({ steps: [...steps, { name, status: "error", message: `backstop: no answer after ${maxTries} tries`, startedAt: at, completedAt: at }], success: false, completed_at: at }).eq("id", runId);
       continue;
     }
     if (Date.now() - t0 > TICK_BUDGET_MS) break;

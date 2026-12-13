@@ -132,6 +132,8 @@ async function archive() {
 }
 
 function dealLine(d) {
+  // Briefs (set by the edit desk) run as their one sentence.
+  if (d.tier === "brief" && d.summary) return `<li>${esc(d.summary)}${src(d.source, d.source_url)}</li>`;
   const figs = [d.enterprise_value_millions != null ? `EV ${fmtMillions(d.enterprise_value_millions)}` : "", d.ebitda_millions != null ? `EBITDA ${fmtMillions(d.ebitda_millions)}` : "", d.ev_ebitda_multiple != null ? `${fmtMultiple(d.ev_ebitda_multiple)} EV/EBITDA` : ""].filter(Boolean).join(", ");
   const meta = [DEAL_TYPE[d.deal_type] ?? "Deal", d.platform ? `platform: ${d.platform}` : "", d.sector, d.hq_state, figs || "terms not disclosed", d.first_seen ? `first here ${shortDate(d.first_seen)}` : ""].filter(Boolean).map(esc).join(" · ");
   return `<li><strong>${esc(d.sponsor)}</strong> / ${esc(d.target)} <span class="m">(${meta})</span>${d.summary ? `<br>${esc(d.summary)}` : ""}${d.editor_take ? `<br><em>Our read:</em> ${esc(d.editor_take)}` : ""}${(d.file ?? []).length ? `<br><span class="m">Our file: ${d.file.map(esc).join("; ")}</span>` : ""}${src(d.source, d.source_url)}</li>`;

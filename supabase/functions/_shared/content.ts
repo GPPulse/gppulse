@@ -47,6 +47,8 @@ export interface DealRow {
   file?: string[];
   /** Set when the deal was in our tracker before today's report: the day we first had it (YYYY-MM-DD). */
   first_seen?: string;
+  /** Set by the edit desk. "brief" runs as one line: no chips, no take, no file. Unset on older issues, which render in full. */
+  tier?: "full" | "brief";
 }
 
 /** A deal or signal nobody announced: banker tombstone, trade/local press, portfolio page, filing. */
@@ -145,6 +147,8 @@ export interface NewsletterContentV2 {
   poll?: { id: string; question: string; options: string[] } | null;
   /** Last week's answers, once enough readers voted. `counts` lines up with `options`. */
   poll_result?: { question: string; options: string[]; counts: number[]; total: number } | null;
+  /** Which kind of subject line ran (deal, scoop, pattern, count, people, fund), so open rates can be compared by kind. */
+  subject_type?: string | null;
   /** What the generator's own check found wrong. Non-empty means the issue is held for the editor. */
   quality_flags?: string[];
   /** Paid placements that ran with this issue. Set at send time from ad_bookings, never by the generator. */
@@ -217,6 +221,19 @@ export function normalizeContent(raw: unknown): NewsletterContentV2 {
         }
       : {}),
   };
+}
+
+/**
+ * A brief is the deal's one-sentence summary with the name it opens on set in bold.
+ * Returns [name, rest]; name is "" when the sentence does not open on a party to the deal.
+ */
+export function briefParts(d: Pick<DealRow, "sponsor" | "target" | "platform" | "summary">): [string, string] {
+  const s = (d.summary ?? "").replace(/[;,]?\s*(the )?(financial )?terms (of the (deal|transaction) )?(were|are) not disclosed\.?\s*$/i, ".").trim();
+  if (!s) return [d.sponsor, ` / ${d.target}.`];
+  const short = (n: string) => n.replace(/\s*\(.*?\)\s*/g, " ").replace(/,?\s+(capital|partners|equity|group|management|holdings|llc|inc|lp)\.?(\s+(capital|partners|equity|group|management|llc|inc|lp)\.?)*\s*$/i, "").trim();
+  const names = [d.platform ?? "", d.sponsor, d.target, short(d.sponsor), short(d.platform ?? "")].filter((n) => n.length >= 3).sort((a, b) => b.length - a.length);
+  const lead = names.find((n) => s.toLowerCase().startsWith(n.toLowerCase()) && !/[a-z0-9]/i.test(s[n.length] ?? " "));
+  return lead ? [s.slice(0, lead.length), s.slice(lead.length)] : ["", s];
 }
 
 export const fmtMillions = (m: number | null | undefined): string => {

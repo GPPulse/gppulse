@@ -7,6 +7,7 @@
 // summaries with "Read more →", and a light centered footer.
 
 import {
+  briefParts,
   Article,
   DealRow,
   DEAL_TYPE_LABEL,
@@ -246,9 +247,19 @@ function headlines(items: Article[], editorView = false): string {
   return sectionLabel("Top Headlines", undefined, "default") + body(rows);
 }
 
+// A deal with nothing more to say than the fact of it: one line, no chips, no take, no file.
+const VERB = (d: DealRow) => d.deal_type === "exit" ? "exits" : d.deal_type === "add-on" ? "adds on" : d.deal_type === "recap" ? "recaps" : d.deal_type === "growth" ? "invests in" : "acquires";
+const briefLine = (d: DealRow, editorView = false) => `
+  <div style="font-family:${SANS};font-size:13px;line-height:1.55;color:${BODY};margin-top:9px;">
+    ${d.sector ? `<span style="font-family:${MONO};font-size:10px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};margin-right:6px;">${escapeHtml(d.sector)}</span>` : ""}${((p: [string, string]) => `${p[0] ? `<strong style="color:${INK};">${escapeHtml(p[0])}</strong>` : ""}${escapeHtml(p[1])}`)(briefParts(d))}
+    ${draftNote(editorView, [d.source])}
+  </div>`;
+
 function dealTracker(deals: DealRow[], weekly = false, editorView = false): string {
   if (!deals?.length) return "";
-  const rows = deals
+  const full = deals.filter((d) => d.tier !== "brief");
+  const briefs = deals.filter((d) => d.tier === "brief");
+  const rows = full
     .map((d, i) => {
       const facts: string[] = [];
       if (d.sector) facts.push(d.sector);
@@ -257,11 +268,10 @@ function dealTracker(deals: DealRow[], weekly = false, editorView = false): stri
       if (d.ev_ebitda_multiple) facts.push(fmtMultiple(d.ev_ebitda_multiple));
       if (d.hq_state) facts.push(d.hq_state);
       if (d.seller_type && d.seller_type !== "unknown") facts.push(`${d.seller_type}-owned seller`.replace("sponsor-owned seller", "sponsor seller").replace("corporate-owned seller", "corporate carve-out"));
-      const verb = d.deal_type === "exit" ? "exits" : d.deal_type === "add-on" ? "adds on" : d.deal_type === "recap" ? "recaps" : d.deal_type === "growth" ? "invests in" : "acquires";
       const parties = [d.advisors ? `Advisors: ${d.advisors}` : "", d.lender ? `Debt: ${d.lender}` : ""].filter(Boolean).join("  ·  ");
       return item(`
-        <div style="margin-bottom:6px;">${chip(DEAL_TYPE_LABEL[d.deal_type] ?? "Deal", !!d.featured)}${d.featured ? chip("Deal of the day", true) : ""}${d.first_seen ? chip(`First here ${new Date(d.first_seen + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`, true) : ""}</div>
-        <div style="font-family:${SANS};font-size:14px;line-height:1.4;color:${INK};"><strong>${escapeHtml(d.sponsor)}</strong> ${verb} ${link(d.source_url, d.target)}${d.platform && d.deal_type === "add-on" ? ` <span style="color:${MUTED};">via ${escapeHtml(d.platform)}</span>` : ""}</div>
+        <div style="margin-bottom:6px;">${chip(DEAL_TYPE_LABEL[d.deal_type] ?? "Deal", !!d.featured)}${d.featured ? chip(weekly ? "Deal of the week" : "Deal of the day", true) : ""}${d.first_seen ? chip(`First here ${new Date(d.first_seen + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`, true) : ""}</div>
+        <div style="font-family:${SANS};font-size:14px;line-height:1.4;color:${INK};"><strong>${escapeHtml(d.sponsor)}</strong> ${VERB(d)} ${link(d.source_url, d.target)}${d.platform && d.deal_type === "add-on" ? ` <span style="color:${MUTED};">via ${escapeHtml(d.platform)}</span>` : ""}</div>
         ${facts.length ? meta(facts.join("  ·  ")) : ""}
         ${summary(d.summary)}
         ${parties ? `<div style="font-family:${SANS};font-size:12px;color:${BODY};margin-top:4px;">${escapeHtml(parties)}</div>` : ""}
@@ -270,7 +280,15 @@ function dealTracker(deals: DealRow[], weekly = false, editorView = false): stri
         ${draftNote(editorView, [d.source])}`, i);
     })
     .join("");
-  return sectionLabel(weekly ? "This Week's Deals" : "Deal Tracker", weekly ? `${deals.length} tracked · ${deals.filter((d) => d.ev_ebitda_multiple).length} with disclosed multiples` : "announced today, with our file on each", "default") + body(rows);
+  const briefBlock = briefs.length
+    ? `<div style="margin-top:${full.length ? 22 : 0}px;${full.length ? `border-top:1px solid ${LINE};padding-top:14px;` : ""}">
+        <span style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;">In brief</span>
+        ${briefs.map((d) => briefLine(d, editorView)).join("")}
+      </div>`
+    : "";
+  const multiples = deals.filter((d) => d.ev_ebitda_multiple).length;
+  const sub = weekly ? `${deals.length} tracked${multiples ? ` · ${multiples} with disclosed multiples` : ""}` : briefs.length ? `${deals.length} announced today` : "announced today, with our file on each";
+  return sectionLabel(weekly ? "This Week's Deals" : "Deal Tracker", sub, "default") + body(rows + briefBlock);
 }
 
 function fundTracker(funds: FundRow[], weekly = false, editorView = false): string {

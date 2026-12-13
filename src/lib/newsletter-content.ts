@@ -46,6 +46,8 @@ export interface DealRow {
   /** The day we first had this deal, when it was in our tracker before today's report (YYYY-MM-DD). */
   first_seen?: string;
   file?: string[];
+  /** Set by the edit desk. "brief" runs as one line. Unset on older issues, which render in full. */
+  tier?: "full" | "brief";
 }
 
 /** A deal or signal nobody announced: banker tombstone, trade/local press, portfolio page, filing. */
@@ -216,6 +218,19 @@ export function normalizeContent(raw: unknown): NewsletterContentV2 {
         }
       : {}),
   };
+}
+
+/**
+ * A brief is the deal's one-sentence summary with the name it opens on set in bold.
+ * Returns [name, rest]; name is "" when the sentence does not open on a party to the deal.
+ */
+export function briefParts(d: Pick<DealRow, "sponsor" | "target" | "platform" | "summary">): [string, string] {
+  const s = (d.summary ?? "").replace(/[;,]?\s*(the )?(financial )?terms (of the (deal|transaction) )?(were|are) not disclosed\.?\s*$/i, ".").trim();
+  if (!s) return [d.sponsor, ` / ${d.target}.`];
+  const short = (n: string) => n.replace(/\s*\(.*?\)\s*/g, " ").replace(/,?\s+(capital|partners|equity|group|management|holdings|llc|inc|lp)\.?(\s+(capital|partners|equity|group|management|llc|inc|lp)\.?)*\s*$/i, "").trim();
+  const names = [d.platform ?? "", d.sponsor, d.target, short(d.sponsor), short(d.platform ?? "")].filter((n) => n.length >= 3).sort((a, b) => b.length - a.length);
+  const lead = names.find((n) => s.toLowerCase().startsWith(n.toLowerCase()) && !/[a-z0-9]/i.test(s[n.length] ?? " "));
+  return lead ? [s.slice(0, lead.length), s.slice(lead.length)] : ["", s];
 }
 
 export const fmtMillions = (m: number | null | undefined): string => {
