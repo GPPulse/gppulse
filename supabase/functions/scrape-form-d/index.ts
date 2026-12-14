@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import { CONFIG } from "../_shared/config.ts";
+import { indexUrl, parseFormIndex, pooled, recentWeekdays } from "../_shared/edgar.ts";
 import { buildIndex, matchFiling, parseFormD, signalFor, type FilingMatch, type FirmIndex, type ParsedFiling, type WatchFirm } from "../_shared/filings.ts";
 
 // SEC Form D → fund tracker. Every private fund raising capital under Reg D files a Form D
@@ -24,7 +25,12 @@ const corsHeaders = {
 };
 const CONTACT = CONFIG.replyTo;
 const UA = `TheGPPulse/1.0 (newsletter; ${CONTACT})`;
-const MAX_FILINGS = Number(Deno.env.get("FORM_D_MAX_FILINGS") ?? 160);
+// The current-filings feed holds the 200 newest; the daily index (below) adds every filing of the
+// last few business days. 400 a night at eight requests a second is about a minute.
+const MAX_FILINGS = Number(Deno.env.get("FORM_D_MAX_FILINGS") ?? 400);
+const INDEX_DAYS = Number(Deno.env.get("FORM_D_INDEX_DAYS") ?? 4);
+const BUDGET_MS = Number(Deno.env.get("FORM_D_BUDGET_MS") ?? 95000);   // filings not reached by then are read tomorrow
+const CHUNK = 40;
 const FUND_CAP_MILLIONS = 1000;
 
 const pick = (xml: string, tag: string): string | null => {
@@ -181,24 +187,55 @@ serve(async (req: Request): Promise<Response> => {
       if (entries.length >= MAX_FILINGS) break;
     }
 
+    // The daily form index: every Form D of the last few business days, not only the newest 200.
+    // A day whose index is not out yet (today, until late evening Eastern) or a market holiday
+    // answers 403 or 404 and is skipped; the feed above still covers the newest filings.
+    const startedAt = Date.now();
+    const inFeed = new Set(entries.map((e) => e.link.match(/(\d{10}-\d{2}-\d{6})/)?.[1]).filter(Boolean));
+    let fromIndex = 0, indexDays = 0;
+    for (const day of recentWeekdays(new Date(), INDEX_DAYS)) {
+      const idx = await edgar(indexUrl(day));
+      await sleep(150);
+      if (!idx) continue;
+      indexDays++;
+      for (const f of parseFormIndex(idx)) {
+        if (inFeed.has(f.accession)) continue;
+        inFeed.add(f.accession);
+        fromIndex++;
+        entries.push({ title: `${f.form} - ${f.company} (${f.cik.padStart(10, "0")}) (Filer)`, link: f.link, updated: `${f.filed}T12:00:00Z` });
+      }
+    }
+
     // Skip accessions we've already seen
     const accessionOf = (link: string) => link.match(/(\d{10}-\d{2}-\d{6})/)?.[1] ?? null;
     const accs = entries.map((e) => accessionOf(e.link)).filter(Boolean) as string[];
-    const { data: seen } = await supabase.from("sec_form_d").select("accession").in("accession", accs);
-    const seenSet = new Set((seen ?? []).map((s: { accession: string }) => s.accession));
+    const seenSet = new Set<string>();
+    for (let i = 0; i < accs.length; i += 150) {
+      const { data: seen } = await supabase.from("sec_form_d").select("accession").in("accession", accs.slice(i, i + 150));
+      for (const s of seen ?? []) seenSet.add((s as { accession: string }).accession);
+    }
 
-    let checked = 0, peFunds = 0, inserted = 0, updated = 0, matched = 0, signals = 0;
+    let checked = 0, peFunds = 0, inserted = 0, updated = 0, matched = 0, signals = 0, left = 0;
     const found: string[] = [], matches: string[] = [];
     const index = await loadIndex(supabase);
 
-    for (const e of entries.slice(0, MAX_FILINGS)) {
-      const acc = accessionOf(e.link);
-      if (!acc || seenSet.has(acc)) continue;
-      const cik = e.link.match(/\/data\/(\d+)\//)?.[1];
-      if (!cik) continue;
-      const folder = `https://www.sec.gov/Archives/edgar/data/${cik}/${acc.replace(/-/g, "")}`;
-      const xml = await edgar(`${folder}/primary_doc.xml`);
-      await sleep(120);
+    const folderOf = (e: { link: string }) => {
+      const acc = accessionOf(e.link), cik = e.link.match(/\/data\/(\d+)\//)?.[1];
+      return acc && cik ? { acc, cik, folder: `https://www.sec.gov/Archives/edgar/data/${cik}/${acc.replace(/-/g, "")}` } : null;
+    };
+    const todo = entries.filter((e) => { const f = folderOf(e); return f && !seenSet.has(f.acc); });
+    const tonight = todo.slice(0, MAX_FILINGS);
+    left = todo.length - tonight.length;
+
+    for (let at = 0; at < tonight.length; at += CHUNK) {
+      if (Date.now() - startedAt > BUDGET_MS) { left += tonight.length - at; break; }
+      const chunk = tonight.slice(at, at + CHUNK);
+      // Four at a time, 130ms apart: under EDGAR's ten requests a second.
+      const xmls = await pooled(chunk, 4, 130, (e) => edgar(`${folderOf(e)!.folder}/primary_doc.xml`));
+      for (let k = 0; k < chunk.length; k++) {
+      const e = chunk[k];
+      const { acc, cik, folder } = folderOf(e)!;
+      const xml = xmls[k];
       checked++;
       if (!xml) continue;
 
@@ -246,8 +283,9 @@ serve(async (req: Request): Promise<Response> => {
       }
       found.push(`${firm} — ${fund}: ${soldM ?? 0}/${totalM ?? "?"}M`);
     }
+    }
 
-    return new Response(JSON.stringify({ message: `Form D: ${checked} filings checked, ${peFunds} PE funds under $1B, ${inserted} new, ${updated} updated; ${matched} matched to a watchlist sponsor, ${signals} deal signals filed`, checked, pe_funds: peFunds, inserted, updated, matched, signals, sample: found.slice(0, 15), matches: matches.slice(0, 20) }), {
+    return new Response(JSON.stringify({ message: `Form D: ${checked} filings checked, ${peFunds} PE funds under $1B, ${inserted} new, ${updated} updated; ${matched} matched to a watchlist sponsor, ${signals} deal signals filed; daily index: ${fromIndex} more from ${indexDays} day(s)${left ? `, ${left} left for the next run` : ""}`, checked, from_index: fromIndex, index_days: indexDays, left, pe_funds: peFunds, inserted, updated, matched, signals, sample: found.slice(0, 15), matches: matches.slice(0, 20) }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (error) {
