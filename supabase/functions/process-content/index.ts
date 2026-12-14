@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import { aiConfigured, chat } from "../_shared/ai.ts";
 import { urlDate } from "../_shared/tracker.ts";
+import { findPlatform, loadPlatformIndex, ownerNote } from "../_shared/platforms.ts";
 
 /** A publish date for an item the crawler could not date. Null when nothing says. Never today by default. */
 function publishedFrom(estimated: string | null, url: string): string | null {
@@ -57,7 +58,7 @@ function buildWatchlistMatcher(names: string[]): (text: string) => string | null
   return (text) => entries.find((e) => e.re.test(text) && (!e.weak || cue.test(text)))?.name ?? null;
 }
 
-async function processWithAI(content: string, title: string, apiKey: string, watchlistFirm: string | null = null): Promise<ProcessedArticle | null> {
+async function processWithAI(content: string, title: string, apiKey: string, watchlistFirm: string | null = null, ownerHint = ""): Promise<ProcessedArticle | null> {
   try {
     const response = await (async () => {
       const __text = await chat("", `You are a private equity news analyst focused on NORTH AMERICAN LOWER MIDDLE MARKET (US and Canada, funds/deals under $1B) only. Today's date is ${new Date().toISOString().split('T')[0]}. Analyze the following article and provide:
@@ -94,7 +95,7 @@ Respond in JSON format only:
   "relevance_score": 0-100,
   "estimated_publish_date": "YYYY-MM-DD" or null,
   "moves": [{ "person": "Full Name", "firm": "Firm name", "move_type": "promotion" | "hire" | "departure", "new_title": "..." or null, "old_title": "..." or null }]
-}`, `Title: ${title}\n\nContent: ${content}${watchlistFirm ? `\n\nEditor's note: ${watchlistFirm} is on our watchlist of US middle-market private equity firms (AUM under $2B). News about its deals, exits, fund closes and promotions is core coverage: set fund_size_relevant true, and score a genuine transaction, fund close or senior promotion at this firm 75 or higher.` : ""}`, { temperature: 0.3, maxTokens: 1200 });
+}`, `Title: ${title}\n\nContent: ${content}${ownerHint}${watchlistFirm ? `\n\nEditor's note: ${watchlistFirm} is on our watchlist of US middle-market private equity firms (AUM under $2B). News about its deals, exits, fund closes and promotions is core coverage: set fund_size_relevant true, and score a genuine transaction, fund close or senior promotion at this firm 75 or higher.` : ""}`, { temperature: 0.3, maxTokens: 1200 });
       return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: __text } }] }), text: async () => "" };
     })();
 
@@ -203,6 +204,9 @@ serve(async (req: Request): Promise<Response> => {
       if ((page ?? []).length < 1000) break;
     }
     const matchWatchlist = buildWatchlistMatcher(watchNames);
+    // Who owns which platform company, for add-on releases that never name the sponsor.
+    const platforms = await loadPlatformIndex(supabase);
+    const watchSet = new Set(watchNames.map((n) => n.toLowerCase()));
 
     for (const item of content) {
       try {
@@ -222,14 +226,20 @@ serve(async (req: Request): Promise<Response> => {
           }
         }
         // Process with AI
-        const watchlistFirm: string | null = item.pe_firm_sources?.watchlist
+        let watchlistFirm: string | null = item.pe_firm_sources?.watchlist
           ? item.pe_firm_sources.name
           : matchWatchlist(`${item.title ?? ""} ${(item.raw_content ?? "").slice(0, 1500)}`);
+        // The buyer in the headline is a company we hold an owner for, and the text does not name
+        // that owner: tell the classifier, and credit the item to the sponsor if it is on the watchlist.
+        const owner = findPlatform(item.title ?? "", platforms, item.raw_content ?? "");
+        if (owner && !watchlistFirm) watchlistFirm = owner.sponsor.split(/\s*;\s*/).find((s) => watchSet.has(s.toLowerCase())) ?? null;
+        if (owner) console.log(`Owner on file for "${item.title}": ${owner.platform} / ${owner.sponsor} (${owner.basis})`);
         const result = await processWithAI(
           item.raw_content || item.title || "",
           item.title || "Untitled",
           lovableApiKey,
-          watchlistFirm
+          watchlistFirm,
+          owner ? ownerNote(owner) : ""
         );
 
         console.log(`AI result for "${item.title}": score=${result?.relevance_score}, category=${result?.category}`);

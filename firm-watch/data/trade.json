@@ -350,11 +350,60 @@
   "beat": "aerospace"
  },
  {
-  "name": "Google News \u2014 LMM deal sweep",
+  "name": "Google News — LMM deal sweep",
   "website": "https://news.google.com/lmm-sweep",
   "domain": "news.google.com",
   "kind": "trade",
   "beat": "local and regional press",
   "sweep": true
+ },
+ {
+  "name": "Canadian Middle Market",
+  "website": "https://canadianmiddlemarket.com",
+  "domain": "canadianmiddlemarket.com",
+  "kind": "trade",
+  "beat": "Canadian mid-market deals"
+ },
+ {
+  "name": "Schryver & Co. Insights",
+  "website": "https://schryverco.com",
+  "domain": "schryverco.com",
+  "kind": "trade",
+  "beat": "trades & home services M&A"
+ },
+ {
+  "name": "Insurance Business America",
+  "website": "https://www.insurancebusinessmag.com",
+  "domain": "insurancebusinessmag.com",
+  "kind": "trade",
+  "beat": "insurance agencies & brokerage"
+ },
+ {
+  "name": "Business Insurance",
+  "website": "https://businessinsurance.com",
+  "domain": "businessinsurance.com",
+  "kind": "trade",
+  "beat": "insurance agencies & brokerage"
+ },
+ {
+  "name": "Coverager",
+  "website": "https://coverager.com",
+  "domain": "coverager.com",
+  "kind": "trade",
+  "beat": "insurance agencies & brokerage"
+ },
+ {
+  "name": "InvestmentNews",
+  "website": "https://www.investmentnews.com",
+  "domain": "investmentnews.com",
+  "kind": "trade",
+  "beat": "wealth management & RIAs"
+ },
+ {
+  "name": "RoofersCoffeeShop",
+  "website": "https://www.rooferscoffeeshop.com",
+  "domain": "rooferscoffeeshop.com",
+  "kind": "trade",
+  "beat": "roofing"
  }
 ]

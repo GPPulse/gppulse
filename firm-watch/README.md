@@ -36,6 +36,28 @@ Two more sources feed the same queue:
   items with status `submitted`. These are inferences. They are never published automatically.
   A swing of more than three additions is treated as a redesign and only re-baselined.
 
+## Add-ons, and who owns the buyer
+
+Add-ons are announced by the platform company, and its release usually does not name the sponsor.
+Four pieces deal with that:
+
+- **Owner lookup** (`supabase/functions/_shared/platforms.ts`). One map from company to sponsor,
+  built from the tracker (add-on rows, platform deals, exits), the desk's own entries
+  (`platform_owners`, once migration `20261214230000` is applied) and the portfolio pages read in
+  the last three weeks. The classifier and the deal extractor are handed the owner when a
+  headline's buyer is on file and the text names no sponsor. The text wins when it names another.
+  A name three sponsors list, or a short name two list, is not used.
+- **Tracker platforms** (`trackerPlatforms` in `src/crawl.mjs`). Platforms that already bought
+  something in the tracker are searched in Google News every night, first, before the phrase sweep
+  and the per-firm searches. The rest of the portfolio names still rotate over five days.
+- **Platform sites** (`data/platforms.json`, kind `platform`). A platform's own news page, read like
+  any other source, with its owner in `focus`. Needs the same migration; until then the sync
+  reports the rows as refused and carries on. Add a row only with a site you have opened.
+- **Follow-up searches** (`src/followup.mjs`). A new name on a portfolio page, or a pictured
+  tombstone with no link, is searched in Google News and matching, dated headlines go to the
+  classifier. The portfolio signal is still filed to the Editor's Desk as before.
+  `--no-follow-up` turns it off; `--follow-up 40` caps the searches.
+
 ## Promotions nobody announces
 
 **Team watch** (`src/team.mjs`, `.github/workflows/team-watch.yml`, daily 19:23 UTC). Finds each

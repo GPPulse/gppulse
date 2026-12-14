@@ -11,6 +11,8 @@
 import { appendFile } from 'node:fs/promises';
 import { get, pool, allowed, sameSite, findLinks, extractPortfolio, diffPortfolio, stillOnPage } from './lib.mjs';
 import { api, chunk } from './api.mjs';
+import { followUpAndQueue } from './followup.mjs';
+import { deadline } from './plan.mjs';
 
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(`--${n}`);
@@ -41,7 +43,7 @@ export async function findPortfolioPage(firm) {
 async function main() {
   let { firms } = await api('firms');
   firms = firms.filter((f) => f.watchlist && (f.watch_tier ?? 4) <= Number(opt('tier', 4))).slice(0, Number(opt('limit', 1e9)));
-  const updates = [], signals = [];
+  const updates = [], signals = [], leads = [];
   let found = 0, baselined = 0, changed = 0, skipped = 0, exits = 0;
 
   await pool(firms, 8, async (firm) => {
@@ -62,6 +64,7 @@ async function main() {
     if (d.reason === 'baseline') baselined++;
     for (const company of d.added) {
       changed++;
+      leads.push({ company, firm, role: 'sponsor' });
       signals.push({
         headline: `First spotted: ${company} now on ${firm.name}'s portfolio page`,
         body: `${firm.name} added "${company}" to its portfolio page. No announcement found. Unconfirmed: the page may also have been reorganised. Check before running.`,
@@ -95,8 +98,18 @@ async function main() {
     const r = await api('portfolio', { firms: parts[i] ?? [], signals: i === 0 ? signals : [] });
     filed += r.filed ?? 0;
   }
+  // A new name on a portfolio page is a deal nobody announced, or one announced somewhere we do
+  // not read. Search for each and hand what turns up to the classifier.
+  let follow = { searched: 0, found: 0, queued: 0, fresh: [] };
+  if (leads.length && !flag('no-follow-up')) {
+    try {
+      follow = await followUpAndQueue(leads, api, { max: Number(opt('follow-up', 40)), clock: deadline(Number(opt('follow-up-min', 8))) });
+      console.log(`Follow-up: ${follow.searched} of ${leads.length} new names searched, ${follow.found} matching headlines, ${follow.queued} queued for the classifier.`);
+      for (const h of follow.fresh.slice(0, 30)) console.log(`  ${h.lead.firm.name} / ${h.lead.company}: ${h.title}`);
+    } catch (e) { console.warn('Follow-up search failed; the signals above are still filed:', String(e)); }
+  }
   if (process.env.GITHUB_STEP_SUMMARY) {
-    const lines = ['## Portfolio watch', `${firms.filter((f) => f.portfolio_url).length + found} of ${firms.length} sponsors have a portfolio page on file. **${filed} signals** sent to the Editor's Desk (${changed} new companies, ${exits} possible exits).`, '', ...signals.map((s) => `- [${s.headline}](${s.url})`)];
+    const lines = ['## Portfolio watch', `${firms.filter((f) => f.portfolio_url).length + found} of ${firms.length} sponsors have a portfolio page on file. **${filed} signals** sent to the Editor's Desk (${changed} new companies, ${exits} possible exits). Follow-up searches: ${follow.searched} names, **${follow.queued} articles** queued for the classifier.`, '', ...signals.map((s) => `- [${s.headline}](${s.url})`)];
     await appendFile(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
   }
 }

@@ -8,6 +8,7 @@ import { lintIssue, lintStyle, tidy } from "../_shared/lint.ts";
 import { isFridayIssue, issueDateLabel, issueDay } from "../_shared/issue-day.ts";
 import { dealContext, DealContext, fileLines, FOUND_VIA_LABEL, FoundVia, intelText, isBelowRadar, isCaughtUp, marketIntel } from "../_shared/intel.ts";
 import { announcedOn, archiveIds, lenderAsSponsor, sameDeal } from "../_shared/tracker.ts";
+import { findPlatform, loadPlatformIndex, ownerLine, PlatformIndex } from "../_shared/platforms.ts";
 import {
   Article,
   DealRow,
@@ -107,9 +108,11 @@ interface ExtractedFund {
   one_line: string;
 }
 
-async function extractDeals(articles: DbArticle[], apiKey: string): Promise<ExtractedDeal[]> {
+async function extractDeals(articles: DbArticle[], apiKey: string, platforms: PlatformIndex = new Map()): Promise<ExtractedDeal[]> {
   if (!articles.length) return [];
-  const ctx = articles.map((a, i) => `[${i + 1}] ${a.title}\n${a.summary ?? ""}\nSource: ${a.source}`).join("\n\n");
+  // An add-on release that never names the sponsor gets our record of who owns the buyer.
+  const onFile = (a: DbArticle) => { const o = findPlatform(a.title, platforms, a.summary ?? ""); return o ? `\n${ownerLine(o)}` : ""; };
+  const ctx = articles.map((a, i) => `[${i + 1}] ${a.title}\n${a.summary ?? ""}\nSource: ${a.source}${onFile(a)}`).join("\n\n");
   const system = `You extract structured deal records from private equity news for a data table. Precision matters more than coverage.
 
 For each item that describes a completed or signed equity transaction (platform acquisition, add-on, exit/sale, recapitalization, growth investment, carve-out, secondary), return one record. Skip items that are not transactions (partnerships, hires, fund closes, commentary).
@@ -122,6 +125,7 @@ RULES
 - Convert stated figures to millions USD (e.g. "$1.2 billion" → 1200).
 - sector: one of Industrials, Business Services, Healthcare, Technology, Consumer, Financial Services, Energy, Aerospace & Defense, Infrastructure, Other.
 - Some items come from an M&A advisor's or lender's list of closed deals, or from trade/local press. The advisor, lender or publication is NOT the buyer. On add-ons, the sponsor is the PE firm that owns the acquiring company ("Ecowaste Solutions, a portfolio company of Kinderhook" → sponsor Kinderhook Industries, platform Ecowaste Solutions). If no sponsor can be identified from the text, skip the item.
+- A line starting "On file:" under an item is our own record of who owns the acquiring company. When the text names no private equity owner for that company, use the record: sponsor = the firm(s) it names, platform = the company, deal_type add-on. When the text names a different owner, or says the company was sold, go by the text. Never mention the record in one_line.
 - A lender is never the sponsor. A mezzanine fund, BDC, bank or credit fund that provided debt (even with an equity co-investment) goes in "lender". If the text names no private equity owner or buyer besides the lender, skip the item: a refinancing with no sponsor is not a deal for this table.
 - An investment in a private equity firm itself (a GP stake, a seeding deal) is not a portfolio transaction. Skip it.
 - platform: on add-ons, the acquiring portfolio company. Otherwise null.
@@ -437,7 +441,7 @@ serve(async (req: Request): Promise<Response> => {
 
     // Structured extraction (parallel)
     const [rawDeals, rawFunds] = await Promise.all([
-      aiKey ? extractDeals(dealSource, aiKey) : Promise.resolve([]),
+      aiKey ? loadPlatformIndex(supabase).then((idx) => extractDeals(dealSource, aiKey, idx)) : Promise.resolve([]),
       aiKey ? extractFunds(fundArticles, aiKey) : Promise.resolve([]),
     ]);
 

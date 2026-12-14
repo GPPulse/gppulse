@@ -41,7 +41,7 @@ serve(async (req: Request): Promise<Response> => {
     const body = await req.json().catch(() => ({}));
     switch (String(body.action ?? "")) {
       case "firms": {
-        const base = "id, name, website_url, domain, firm_type, watchlist, source_kind, watch_tier, news_url, feed_url, deals_url, portfolio_url, portfolio_names, portfolio_checked_at, discovered_at, last_scraped_at, linkedin_url, signup_page, signup_provider, subscribed_at, discovery_note";
+        const base = "id, name, website_url, domain, firm_type, focus, watchlist, source_kind, watch_tier, news_url, feed_url, deals_url, portfolio_url, portfolio_names, portfolio_checked_at, discovered_at, last_scraped_at, linkedin_url, signup_page, signup_provider, subscribed_at, discovery_note";
         // The team columns arrive with migration 20261121150000_team_watch and signup_status with
         // 20261124060000_signup_status. If either is missing the crawl carries on without both
         // rather than failing; team watch and the list subscriber then wait.
@@ -49,11 +49,11 @@ serve(async (req: Request): Promise<Response> => {
         const rows: unknown[] = [];
         for (let from = 0; ; from += 1000) {
           let { data, error } = await supabase.from("pe_firm_sources").select(columns)
-            .or("watchlist.eq.true,source_kind.in.(advisor,lender,trade)").eq("is_active", true).order("watch_tier").order("name").range(from, from + 999);
+            .or("watchlist.eq.true,source_kind.in.(advisor,lender,trade,platform)").eq("is_active", true).order("watch_tier").order("name").range(from, from + 999);
           if (error && columns !== base && /team_|signup_status/.test(error.message)) {
             columns = base;
             ({ data, error } = await supabase.from("pe_firm_sources").select(columns)
-              .or("watchlist.eq.true,source_kind.in.(advisor,lender,trade)").eq("is_active", true).order("watch_tier").order("name").range(from, from + 999));
+              .or("watchlist.eq.true,source_kind.in.(advisor,lender,trade,platform)").eq("is_active", true).order("watch_tier").order("name").range(from, from + 999));
           }
           if (error) throw new Error(error.message);
           rows.push(...(data ?? []));
@@ -78,7 +78,7 @@ serve(async (req: Request): Promise<Response> => {
         // Idempotent load of firm-watch/data/firms.json. Firms already tracked are matched on
         // domain and flagged; new ones are inserted. Discovery state is only reset the first
         // time a firm joins the watchlist.
-        const list = ((body.firms ?? []) as Array<{ name: string; website: string; domain: string; hq?: string; type?: string; tier?: number; kind?: string }>).filter((f) => f?.name && f?.website && f?.domain);
+        const list = ((body.firms ?? []) as Array<{ name: string; website: string; domain: string; hq?: string; type?: string; tier?: number; kind?: string; owner?: string }>).filter((f) => f?.name && f?.website && f?.domain);
         const existing = new Map<string, { id: string; watchlist: boolean; watch_tier: number | null }>();
         for (let from = 0; ; from += 1000) {
           const { data, error } = await supabase.from("pe_firm_sources").select("id, domain, watchlist, watch_tier").range(from, from + 999);
@@ -90,8 +90,8 @@ serve(async (req: Request): Promise<Response> => {
         const fresh: Record<string, unknown>[] = [];
         for (const f of list) {
           const hit = existing.get(f.domain);
-          const kind = f.kind === "advisor" || f.kind === "lender" || f.kind === "trade" ? f.kind : "sponsor";
-          if (!hit) { fresh.push({ name: f.name, website_url: f.website, domain: f.domain, headquarters: f.hq ?? null, firm_type: f.type ?? null, watchlist: kind === "sponsor", watch_tier: kind === "sponsor" ? f.tier ?? 4 : null, source_kind: kind }); continue; }
+          const kind = f.kind === "advisor" || f.kind === "lender" || f.kind === "trade" || f.kind === "platform" ? f.kind : "sponsor";
+          if (!hit) { fresh.push({ name: f.name, website_url: f.website, domain: f.domain, headquarters: f.hq ?? null, firm_type: f.type ?? null, watchlist: kind === "sponsor", watch_tier: kind === "sponsor" ? f.tier ?? 4 : null, source_kind: kind, ...(kind === "platform" ? { focus: f.owner ?? null } : {}) }); continue; }
           if (kind !== "sponsor") continue; // an advisor, lender or trade source already tracked is left as it is
           if (hit.watchlist && hit.watch_tier === (f.tier ?? 4)) continue;
           const patch: Record<string, unknown> = { watchlist: true, watch_tier: f.tier ?? 4, firm_type: f.type ?? null };
@@ -99,12 +99,32 @@ serve(async (req: Request): Promise<Response> => {
           const { error } = await supabase.from("pe_firm_sources").update(patch).eq("id", hit.id);
           if (!error) flagged++;
         }
+        let platformsRefused = 0;
         for (const part of chunk(fresh, 200)) {
           const { data, error } = await supabase.from("pe_firm_sources").upsert(part, { onConflict: "website_url", ignoreDuplicates: true }).select("id");
+          // Before migration 20261214230000 the source_kind check refuses 'platform'. Say so; do not fail the sync.
+          if (error && /source_kind_check/.test(error.message) && part.some((r) => r.source_kind === "platform")) { platformsRefused += part.length; continue; }
           if (error) throw new Error(error.message);
           inserted += (data ?? []).length;
         }
-        return json({ flagged, inserted, already: list.length - flagged - fresh.length });
+        return json({ flagged, inserted, already: list.length - flagged - fresh.length, platforms_refused: platformsRefused });
+      }
+
+      case "platforms": {
+        // Platform companies that have bought something in our tracker, with their sponsor: the
+        // crawler searches these every night (firm-watch/src/crawl.mjs, trackerPlatforms).
+        const { data, error } = await supabase.from("deals").select("platform, sponsor, announced_on, duplicate_of")
+          .not("platform", "is", null).not("sponsor", "is", null).order("announced_on", { ascending: false }).limit(5000);
+        if (error) throw new Error(error.message);
+        const by = new Map<string, { platform: string; sponsor: string; deals: number; last: string | null }>();
+        for (const d of (data ?? []) as { platform: string; sponsor: string; announced_on: string | null; duplicate_of: string | null }[]) {
+          if (d.duplicate_of) continue;
+          const k = d.platform.toLowerCase().trim();
+          const e = by.get(k) ?? { platform: d.platform.trim(), sponsor: d.sponsor, deals: 0, last: d.announced_on };
+          e.deals++;
+          by.set(k, e);
+        }
+        return json({ platforms: [...by.values()] });
       }
 
       case "discovered": {

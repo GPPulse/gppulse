@@ -16,6 +16,8 @@
 import { appendFile } from 'node:fs/promises';
 import { get, pool, allowed, sameSite, findLinks, extractTombstones, extractTombstonesText, extractImageTombstones, extractImageTombstonesText, looksJsRendered, render, closeRenderer, apifyFetch, classify, RELEVANT } from './lib.mjs';
 import { api, chunk } from './api.mjs';
+import { followUpAndQueue } from './followup.mjs';
+import { deadline } from './plan.mjs';
 import { triage, articleText, advisorNote } from './crawl.mjs';
 import { GUESS_DEALS, DEALS_TEXT, DEALS_PATH } from './discover.mjs';
 
@@ -125,6 +127,14 @@ export function sortNew(items, unknown, { firstRead, now = Date.now() }) {
   return t;
 }
 
+/** Pictured deals that link to no announcement and were posted this month or last: one lead per company. */
+export function pictureLeads(seenOnly, now = Date.now()) {
+  const cutoff = new Date(now); cutoff.setUTCMonth(cutoff.getUTCMonth() - 1);
+  const lastMonth = cutoff.toISOString().slice(0, 7);
+  return seenOnly.filter((i) => i.image && !i.ref && i.month && i.month >= lastMonth)
+    .map((i) => ({ company: i.title.replace(/:\s*transaction closed$/i, '').trim(), firm: i.firm, role: 'advisor' }));
+}
+
 async function main() {
   const token = Boolean(process.env.APIFY_TOKEN);
   const renders = budget(Number(opt('max-render', 150)));
@@ -213,6 +223,18 @@ async function main() {
     created += r.created; queued += r.queued;
   }
   console.log(`Saved ${created} rows, ${queued} queued for the classifier`);
+
+  // Pictured tombstones with no link: the picture says a deal closed and names one company. Look
+  // for the announcement in the press, for pictures posted this month or last.
+  const leads = pictureLeads(seenOnly);
+  if (leads.length && !flag('no-follow-up')) {
+    try {
+      const f = await followUpAndQueue(leads, api, { max: Number(opt('follow-up', 40)), clock: deadline(Number(opt('follow-up-min', 8))) });
+      queued += f.queued;
+      console.log(`Follow-up: ${f.searched} of ${leads.length} pictured deals searched, ${f.found} matching headlines, ${f.queued} queued for the classifier.`);
+      for (const h of f.fresh.slice(0, 30)) console.log(`  ${h.lead.firm.name} / ${h.lead.company}: ${h.title}`);
+    } catch (e) { console.warn('Follow-up search failed:', String(e)); }
+  }
 
   if (process.env.GITHUB_STEP_SUMMARY) {
     const lines = ['## Tombstone sweep',

@@ -281,7 +281,7 @@ async function main() {
   const findN = Number(opt('find', 0));
   if (findN > 0) {
     const rank0 = { sponsor: 0, advisor: 1, lender: 2, trade: 3 };
-    const todo = firms.filter((f) => !f.signup_page && !f.signup_status && f.website_url && !/\/lmm-sweep$/.test(f.website_url) && (!opt('kind') || f.source_kind === opt('kind')))
+    const todo = firms.filter((f) => f.source_kind !== 'platform' && !f.signup_page && !f.signup_status && f.website_url && !/\/lmm-sweep$/.test(f.website_url) && (!opt('kind') || f.source_kind === opt('kind')))
       .sort((a, b) => (rank0[a.source_kind] ?? 9) - (rank0[b.source_kind] ?? 9) || (a.watch_tier ?? 9) - (b.watch_tier ?? 9)).slice(0, findN);
     const found = [];
     await pool(todo, 6, async (firm) => {
@@ -299,7 +299,7 @@ async function main() {
   }
 
   // With --browser, forms that earlier runs set aside as script-built get their one browser attempt.
-  firms = firms.filter((f) => f.signup_page && !f.subscribed_at && (flag('retry') || !f.signup_status || (flag('browser') && f.signup_status === 'needs_browser')) && (!opt('kind') || f.source_kind === opt('kind')));
+  firms = firms.filter((f) => f.source_kind !== 'platform' && f.signup_page && !f.subscribed_at && (flag('retry') || !f.signup_status || (flag('browser') && f.signup_status === 'needs_browser')) && (!opt('kind') || f.source_kind === opt('kind')));
   // Sponsors first, then advisors, lenders and trade press; best tiers first.
   const rank = { sponsor: 0, advisor: 1, lender: 2, trade: 3 };
   firms.sort((a, b) => (rank[a.source_kind] ?? 9) - (rank[b.source_kind] ?? 9) || (a.watch_tier ?? 9) - (b.watch_tier ?? 9));

@@ -219,8 +219,31 @@ export function platformQueries(platforms, size = 10, maxLen = 430) {
   return out;
 }
 
-async function platformSweep(firms, { max = 320, cap = 150, clock } = {}) {
-  const due = platformsDue(firms, Math.floor(Date.now() / 864e5));
+/**
+ * Platforms that have already bought something in our tracker: [{ name, firm }]. These are the
+ * proven serial acquirers, and they are searched every night, before anything else. `list` is
+ * the edge function's `platforms` answer: [{ platform, sponsor, deals, last }]. The firm is the
+ * watchlist row for the sponsor when there is one; otherwise a stand-in carrying its name, so
+ * the classifier is still told who owns the buyer.
+ */
+export function trackerPlatforms(list, firms, { maxAgeDays = 540, now = Date.now() } = {}) {
+  const key = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const byName = new Map(firms.filter((f) => f.watchlist).map((f) => [key(f.name), f]));
+  const out = [], seen = new Set();
+  for (const p of [...(list || [])].sort((a, b) => (b.deals ?? 0) - (a.deals ?? 0) || String(b.last || '').localeCompare(String(a.last || '')))) {
+    const name = String(p.platform || '').replace(/\s+/g, ' ').replace(/[,.]? (inc|llc|l\.l\.c|corp|corporation|co|ltd|lp)\.?$/i, '').trim();
+    if (!p.sponsor || name.length < 5 || name.length > 60 || GENERIC_NAME.test(name) || /["()]/.test(name) || !/[a-z]/.test(name)) continue;
+    if (p.last && now - Date.parse(p.last) > maxAgeDays * 864e5) continue;
+    if (seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    const first = String(p.sponsor).split(/\s*;\s*/)[0];
+    out.push({ name, firm: byName.get(key(first)) ?? { id: null, name: p.sponsor, watchlist: true, watch_tier: 2, stand_in: true } });
+  }
+  return out;
+}
+
+async function platformSweep(firms, { max = 320, cap = 150, clock, due: given } = {}) {
+  const due = given ?? platformsDue(firms, Math.floor(Date.now() / 864e5));
   const queries = platformQueries(due).slice(0, max);
   const out = [];
   const watch = giveUp();
@@ -281,6 +304,15 @@ export const SWEEP_QUERIES = [
   '"has been sold to" "private equity"',
   '"partners with" founders "private equity" investment',
   '"new platform investment" "private equity"',
+  // Deal counsel and lenders write up deals the sponsor never announces. On Dec 14, 2026 two
+  // deals reached the tracker only through a law firm's note (Sheppard, Latham).
+  '"represented" "private equity" "in its acquisition of"',
+  '"advised" "private equity" "on its acquisition of"',
+  '"represents" OR "advises" "in its investment in" "private equity"',
+  '"served as legal counsel to" "private equity" acquisition',
+  '"served as exclusive financial advisor to" "private equity"',
+  '"provided senior debt" OR "provided financing" "to support" acquisition "private equity"',
+  '"unitranche" OR "senior credit facility" "to support the acquisition of" "by"',
   '"announces investment in" "private equity firm"',
   '"completed the recapitalization of"',
   '"served as exclusive financial advisor" acquisition',
@@ -341,12 +373,17 @@ async function sweep(firm, days = 2, { clock } = {}) {
   return out.filter((i) => { const k = i.title.toLowerCase().slice(0, 60); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 260);
 }
 
+// What the classifier is told about an item from a platform company's own news page. `focus`
+// holds its owner, from data/platforms.json.
+export const platformNote = (firm) => `\n[Source: ${firm.name}'s own site. ${firm.focus ? `${firm.name} is a portfolio company of ${firm.focus}; if ${firm.name} is the buyer, this is an add-on with ${firm.name} as the platform and ${firm.focus} as the sponsor. If the text names a different owner, go by the text.` : `${firm.name} is a private-equity-backed company; name its owner only if the text does.`} Anything that is not an acquisition, merger or sale is not a deal.]`;
+
 // One row for the firm-watch edge function. seen_only rows are archive entries: recorded so they
 // are never reported as new, and skipped by the classifier.
 export const toRow = (i, seen_only) => ({
   firm_id: i.firm.id, url: i.url, title: i.title, seen_only,
   content: seen_only ? null : [i.content || i.summary || i.title, i.firm.watchlist
     ? `\n[Watchlist firm: ${i.firm.name}. Found via ${i.via}.${i.platform ? ` ${i.platform} is a portfolio company of ${i.firm.name}; if it is the buyer, this is an add-on with ${i.platform} as the platform and ${i.firm.name} as the sponsor.` : ''}]`
+    : i.firm.source_kind === 'platform' ? platformNote(i.firm)
     : i.firm.source_kind === 'trade'
       ? `\n[Source: ${i.via?.startsWith('Google News') ? i.via.replace(/^Google News — /, '') : `${i.firm.name}, a trade publication covering ${i.firm.firm_type || 'one industry'}`}. Trade and local press cover lower-middle-market deals the PE press misses. Name the buyer and the target from the text; ${i.firm.name.startsWith('Google News') ? 'the search engine' : 'the publication'} is not a party to the deal. If no private equity firm, independent sponsor or PE-backed company is a party, this is not a PE deal.]`
       : advisorNote(i.firm, i.via)].join(''),
@@ -365,7 +402,7 @@ async function main() {
   let { firms } = await api('firms');
   firms = firms.filter((f) => (f.watch_tier ?? 4) <= Number(opt('tier', 4)));
   const readable = firms.filter((f) => (f.news_url || f.feed_url || f.deals_url) && !/\/lmm-sweep$/.test(f.website_url || ''));
-  console.log(`${firms.filter((f) => f.watchlist).length} watchlist sponsors, ${firms.filter((f) => f.source_kind === 'advisor' || f.source_kind === 'lender').length} advisors/lenders, ${firms.filter((f) => f.source_kind === 'trade').length} trade sources; ${readable.length} with something to read`);
+  console.log(`${firms.filter((f) => f.source_kind === 'platform').length} platform companies; ` + `${firms.filter((f) => f.watchlist).length} watchlist sponsors, ${firms.filter((f) => f.source_kind === 'advisor' || f.source_kind === 'lender').length} advisors/lenders, ${firms.filter((f) => f.source_kind === 'trade').length} trade sources; ${readable.length} with something to read`);
 
   const total = { queued: 0, created: 0, seen: 0, items: [] };
   const titles = new Set(); // headlines already queued this run, so press coverage of the same news is not queued twice
@@ -419,7 +456,7 @@ async function main() {
         const fresh = [...new Map(r.found.filter((i) => unknown.has(i.url)).map((i) => [i.url, i])).values()];
         // Trade publications: deals only (their people moves are not PE news).
         const t = triage(fresh, { firstCrawl: !r.firm.last_scraped_at });
-        if (r.firm.source_kind === 'trade') { t.seenOnly.push(...t.queue.filter((i) => i.kind === 'people' || i.kind === 'fund')); t.queue = t.queue.filter((i) => i.kind !== 'people' && i.kind !== 'fund'); }
+        if (r.firm.source_kind === 'trade' || r.firm.source_kind === 'platform') { t.seenOnly.push(...t.queue.filter((i) => i.kind === 'people' || i.kind === 'fund')); t.queue = t.queue.filter((i) => i.kind !== 'people' && i.kind !== 'fund'); }
         queue.push(...t.queue.map((i) => ({ ...i, firm: r.firm })));
         seenOnly.push(...t.seenOnly.map((i) => ({ ...i, firm: r.firm })));
       }
@@ -442,6 +479,16 @@ async function main() {
   if (searching && searchHours && sweepFirm && notFresh([sweepFirm], searchHours).length === 0 && [...phases].some((p) => p !== 'sites')) {
     console.log(`Searches ran in the last ${searchHours}h; not repeating them`);
     ['sweep', 'gnews', 'platforms'].forEach((p) => phases.delete(p));
+  }
+  // Serial acquirers first: platforms that already bought something in our tracker, every night,
+  // while Google is still answering. The Dec 14 run was rate limited 166 searches in.
+  if (searching && phases.has('platforms') && !clock.over(3 * 60_000)) {
+    try {
+      const proven = trackerPlatforms((await api('platforms')).platforms, firms);
+      const fresh = await unseen(await platformSweep(firms, { clock, due: proven }));
+      console.log(`Tracker platforms: ${proven.length} searched, ${fresh.length} new items`);
+      await save(fresh, [], 'Tracker platforms: ');
+    } catch (e) { console.warn('Tracker platforms not searched:', String(e)); }
   }
   if (searching && phases.has('sweep') && sweepFirm && !clock.over(3 * 60_000)) {
     const found = await sweep(sweepFirm, 2, { clock });
