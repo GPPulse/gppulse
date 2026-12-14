@@ -7,7 +7,7 @@ recently they did a deal (`watch_tier` 1 = last 12 months … 4 = none in 5 year
 ## How it fits the pipeline
 
     firm sites ─┐
-    Google News ┼─ firm-watch crawl (GitHub Actions, 20:17 UTC) ─┐
+    Google News ┼─ firm-watch crawl (GitHub Actions, 19:47 UTC) ─┐
     firm emails ── inbound-email (edge function) ────────────────┼─ scraped_content
     wires, feeds ─ scrape-rss (existing) ────────────────────────┘        │
                                              process-content (flags watchlist firms)
