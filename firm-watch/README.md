@@ -101,9 +101,9 @@ Runs from `.github/workflows/tombstone-sweep.yml`, daily at 18:35 UTC.
 
 ## How the crawl finishes
 
-From Dec 3 to Dec 14, 2026 the crawl was cancelled at its time limit on 10 of 12 runs, inside the
-per-firm Google News search, and because it saved only at the very end a cancelled run saved
-nothing. Since then:
+From Dec 3 to Dec 14, 2026 every crawl (11 runs) was cancelled at its time limit; the Dec 14 run
+was inside the per-firm Google News search. Because the crawl saved only at the very end, a
+cancelled run saved nothing. Since then:
 
 - **Shards.** `--shard 0/4` reads the quarter of the firms whose id hashes to 0. The workflow runs
   four shards side by side. The Google News searches run in their own job.

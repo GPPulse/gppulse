@@ -1,8 +1,8 @@
 // How a crawl is cut up so that it finishes, and so that a run that is cut off loses little.
 //
-// Until 2026-12-14 the crawl was one job that saved everything at the very end. From Dec 3 it was
-// cancelled at its time limit on 10 of 12 runs, inside the per-firm Google News search, and a
-// cancelled run saved nothing: no firm was stamped as read after Dec 1 and no firm item reached
+// Until 2026-12-14 the crawl was one job that saved everything at the very end. From Dec 3 every
+// crawl (11 runs) was cancelled at its time limit, the one whose log was read inside the per-firm
+// Google News search, and a cancelled run saved nothing: no firm was stamped as read after Dec 1 and no firm item reached
 // the classifier. Now:
 //   - firm sites are read in shards (a matrix in firm-watch.yml), most valuable firms first;
 //   - each batch of firms is saved and stamped as soon as it is read (the checkpoint);
