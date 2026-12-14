@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { TITLES } from "../../api/_lib/copy.js";
-import { currentCampaign } from "@/lib/attribution";
+import { currentCampaign, currentRef } from "@/lib/attribution";
 
 const ORIGIN = "https://thegppulse.com";
 
@@ -15,7 +15,7 @@ export function SeoSync() {
   const { pathname } = useLocation();
   const first = useRef(true);
   // Remember the campaign a visitor arrived on before they click away from the landing address.
-  useEffect(() => { currentCampaign(); }, []);
+  useEffect(() => { currentCampaign(); currentRef(); }, []);
   useEffect(() => {
     const path = pathname === "/" ? "/" : pathname.replace(/\/+$/, "");
     const title = (TITLES as Record<string, string>)[path];

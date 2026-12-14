@@ -1,5 +1,6 @@
 # The GP Pulse. Everything public is open to search engines and to AI assistants.
-# A plain-text map of the site for assistants is at /llms.txt.
+# A plain-text map of the site for assistants is at /llms.txt (full text: /llms-full.txt).
+# Feeds: /feed.xml and /feed.json (issues), /deals/feed.xml and /deals/feed.json (new deals).
 
 User-agent: *
 Allow: /

@@ -22,12 +22,28 @@
       "destination": "/api/sitemap"
     },
     {
+      "source": "/sitemap-(pages|issues|sponsors|deals|all).xml",
+      "destination": "/api/sitemap?part=$1"
+    },
+    {
       "source": "/feed.xml",
       "destination": "/api/feed"
     },
     {
       "source": "/rss.xml",
       "destination": "/api/feed"
+    },
+    {
+      "source": "/feed.json",
+      "destination": "/api/feed?format=json"
+    },
+    {
+      "source": "/deals/feed.xml",
+      "destination": "/api/feed?kind=deals"
+    },
+    {
+      "source": "/deals/feed.json",
+      "destination": "/api/feed?kind=deals&format=json"
     },
     {
       "source": "/llms.txt",

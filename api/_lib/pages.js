@@ -1,6 +1,7 @@
 // What each public page says, as HTML and structured data. See core.js for why.
 
-import { cleanDeals, crumbs, deadline, DEAL_TYPE, esc, fmtMillions, fmtMultiple, FUND_STATUS, ISSUE_LIST, issuePath, longDate, ORG, rankSponsors, safeUrl, sb, shortDate, SITE, isFirmName, sponsorSlug } from "./core.js";
+import { cleanDeals, crumbs, deadline, DEAL_TYPE, esc, fmtMillions, fmtMultiple, forwardBlock, FUND_STATUS, ISSUE_LIST, issuePath, loadProof, longDate, ORG, proofCounts, rankSponsors, safeUrl, sb, shortDate, signupBox, SITE, isFirmName, sourceLabel, sponsorSlug, splitSponsors } from "./core.js";
+import { dealHeadline, dealIdFromSlug, dealPage, dealPath, hubPage, monthPage, sectorPage, statePage, weekOf, weekPage } from "./tracker.js";
 import { AD_PLACEMENTS, AD_RULES, AD_WHO, EDITOR_BIO, FAQS, PRINCIPLES, TITLES } from "./copy.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -9,6 +10,9 @@ const CTX = "https://schema.org";
 const link = (url, text) => (safeUrl(url) ? `<a href="${esc(url)}" rel="noopener">${esc(text)}</a>` : esc(text));
 const src = (name, url) => (name ? ` <span class="m">Source: ${link(url, name)}.</span>` : "");
 const DEAL_COLS = "deals?select=*&hidden=eq.false&order=announced_on.desc.nullslast";
+const centralToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+const firmLinks = (sponsor) => { const n = splitSponsors(sponsor); return n.length ? n.map((x) => (isFirmName(x) ? `<a href="/sponsors/${sponsorSlug(x)}">${esc(x)}</a>` : esc(x))).join("; ") : esc(sponsor); };
+const targetLink = (d) => (dealPath(d) ? `<a href="${dealPath(d)}">${esc(d.target)}</a>` : esc(d.target));
 
 const webPage = (type, path, name, description, extra = {}) => ({
   "@context": CTX, "@type": type, "@id": `${SITE.url}${path}`, url: `${SITE.url}${path}`, name, description,
@@ -47,12 +51,18 @@ const faqLd = (path) => ({ "@context": CTX, "@type": "FAQPage", "@id": `${SITE.u
 // ---------------------------------------------------------------------------------------------
 
 async function home() {
-  const issues = (await sb(`${ISSUE_LIST}&limit=10`)) ?? [];
+  const [issueRows, dealRows] = await Promise.all([sb(`${ISSUE_LIST}&limit=10`), sb(`${DEAL_COLS}&limit=600`)]);
+  const issues = issueRows ?? [];
+  const tracked = cleanDeals(dealRows);
+  const proof = dealRows ? proofCounts(tracked) : null;
+  const latest = tracked.filter((d) => dealPath(d)).sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""))).slice(0, 12);
+  const week = weekOf(centralToday());
   const main = `
 <h1>${esc(SITE.tagline)}</h1>
 <p>The GP Pulse is a free weekday email briefing for lower middle market private equity. It covers the $2–25M EBITDA deals that never get a press release, the sub-$1B funds in market, who moved where, and the credit numbers that change your leverage math. Ten minutes, before the open.</p>
 <ul><li>1,500+ sponsors watched daily</li><li>Sent weekdays at 6:00am ET</li><li>Written by a working GP</li><li>Free</li></ul>
-<p><a href="/#subscribe"><strong>Get tomorrow's issue</strong></a></p>
+${signupBox({ source: "home-ssr", proof, heading: "Get tomorrow's issue." })}
+${latest.length ? `<h2>Latest deals in the tracker</h2><ul>${latest.map((d) => `<li><a href="${dealPath(d)}">${esc(dealHeadline(d))}</a>${d.sub_sector || d.sector ? ` <span class="m">${esc(d.sub_sector || d.sector)}${d.hq_state ? `, ${esc(d.hq_state)}` : ""}</span>` : ""}</li>`).join("")}</ul><p><a href="/deals/week/${week}">This week's deals</a> · <a href="/deals/roundups">Weekly and monthly roundups, sectors and states</a> · <a href="/deals">The full tracker</a></p>` : ""}
 ${issues.length ? `<h2>Latest issues</h2>${issueList(issues)}<p><a href="/archive">Every issue, archived</a></p>` : ""}
 <h2>What is in an issue</h2>
 <dl>${SECTIONS.map(([t, d]) => `<dt><strong>${t}</strong></dt><dd>${d}</dd>`).join("")}</dl>
@@ -64,6 +74,7 @@ ${PRINCIPLES.map((p) => `<h3>${esc(p.title)}</h3><p>${esc(p.body)}</p>`).join(""
 <h2>The data behind it</h2>
 <ul>
 <li><a href="/deals">Deal tracker</a>: every lower middle market deal we've covered, with the terms that were disclosed.</li>
+<li><a href="/deals/roundups">Roundups</a>: the deals by week, by month, by sector and by state.</li>
 <li><a href="/sponsors">Most active sponsors</a>: who is doing deals, ranked from the tracker.</li>
 <li><a href="/comps">Comps</a>: disclosed EV/EBITDA multiples by sector and size.</li>
 <li><a href="/pricing">Loan pricing</a>: spreads on new first-lien loans, from lender filings.</li>
@@ -75,14 +86,14 @@ ${PRINCIPLES.map((p) => `<h3>${esc(p.title)}</h3><p>${esc(p.body)}</p>`).join(""
 <h2>Questions</h2>
 ${faqHtml()}`;
   return {
-    path: "/",
+    path: "/", proof, source: "home",
     title: TITLES["/"],
     ogTitle: "The GP Pulse: the lower middle market, every weekday morning",
     description: "Free weekday newsletter for lower middle market private equity: deals that never got a press release, disclosed terms, sub-$1B funds, people moves. Written by a GP.",
     main,
     jsonld: [
       { "@context": CTX, ...ORG },
-      { "@context": CTX, "@type": "WebSite", "@id": `${SITE.url}/#website`, url: SITE.url, name: SITE.name, alternateName: ["GP Pulse", "thegppulse.com"], description: SITE.description, publisher: { "@id": `${SITE.url}/#org` }, inLanguage: "en-US" },
+      { "@context": CTX, "@type": "WebSite", "@id": `${SITE.url}/#website`, url: SITE.url, name: SITE.name, alternateName: ["GP Pulse", "thegppulse.com"], description: SITE.description, publisher: { "@id": `${SITE.url}/#org` }, inLanguage: "en-US", potentialAction: { "@type": "SubscribeAction", target: `${SITE.url}/#subscribe`, object: { "@id": `${SITE.url}/#newsletter` } } },
       { "@context": CTX, "@type": "Periodical", "@id": `${SITE.url}/#newsletter`, name: SITE.name, url: SITE.url, description: SITE.description, publisher: { "@id": `${SITE.url}/#org` }, isAccessibleForFree: true, inLanguage: "en-US", about: ["Private equity", "Lower middle market", "Mergers and acquisitions", "Private credit"], audience: { "@type": "Audience", audienceType: "Private equity investors, independent sponsors, lenders and investment bankers" } },
       faqLd("/"),
     ],
@@ -154,7 +165,7 @@ function fundLine(f) {
   return `<li><strong>${esc(f.firm)}</strong>, ${esc(f.fund_name)} <span class="m">(${meta})</span>${f.summary ? `<br>${esc(f.summary)}` : ""}</li>`;
 }
 
-export function issueMain(n) {
+export function issueMain(n, { proof = null, source = "issue" } = {}) {
   const c = n.content && typeof n.content === "object" ? n.content : {};
   const arr = (k) => (Array.isArray(c[k]) ? c[k] : []);
   const items = (title, list) => (list.length ? `<h2>${title}</h2><ul>${list.map((i) => `<li><strong>${esc(i.headline)}</strong>${i.body ? `<br>${esc(i.body)}` : ""}${i.attribution ? ` <span class="m">${esc(i.attribution)}</span>` : ""}${safeUrl(i.url) ? ` ${link(i.url, "Link")}` : ""}</li>`).join("")}</ul>` : "");
@@ -165,6 +176,7 @@ export function issueMain(n) {
     `<p class="k">Issue #${esc(n.issue_number)} · ${esc(longDate(n.sent_at))}${n.edition === "weekly" ? " · Friday edition" : ""}</p>`,
     `<h1>${esc(n.subject)}</h1>`,
     n.preheader ? `<p>${esc(n.preheader)}</p>` : "",
+    signupBox({ source, proof, heading: "This lands in your inbox at 6:00am ET, every weekday." }),
     market.length ? `<p class="m">${market.map((q) => `${esc(q.name)} ${q.unit === "percent" ? `${Number(q.price).toFixed(2)}%` : Number(q.price).toLocaleString("en-US", { maximumFractionDigits: 2 })}${q.unit === "percent" ? "" : ` (${q.changePercent > 0 ? "+" : ""}${Number(q.changePercent).toFixed(2)}%)`}`).join(" · ")}</p>` : "",
     note ? `<h2>The Lede: ${esc(note.headline)}</h2>${(note.paragraphs ?? []).map((p) => `<p>${esc(p)}</p>`).join("")}` : "",
     arr("below_radar").length ? `<h2>Below the Radar</h2><p class="m">Deals you won't read anywhere else.</p><ul>${arr("below_radar").map((r) => `<li><strong>${esc(r.headline)}</strong>${r.body ? `<br>${esc(r.body)}` : ""}${r.take && r.take !== r.body ? `<br><em>Our read:</em> ${esc(r.take)}` : ""}</li>`).join("")}</ul>` : "",
@@ -179,7 +191,8 @@ export function issueMain(n) {
     c.the_read ? `<h2>The Read</h2><p><strong>${link(c.the_read.url, c.the_read.title)}</strong> <span class="m">${esc(c.the_read.source)}</span><br>${esc(c.the_read.take)}</p>` : "",
     items("Jobs", arr("jobs")),
     c.closing_line ? `<p><em>${esc(c.closing_line)}</em></p>` : "",
-    `<p><a href="/archive">All issues</a> · <a href="/deals">Deal tracker</a> · <a href="/#subscribe">Subscribe free</a></p>`,
+    forwardBlock(issuePath(n), n.subject),
+    `<p><a href="/archive">All issues</a> · <a href="/deals">Deal tracker</a> · <a href="/deals/roundups">Weekly roundups</a> · <a href="/#subscribe">Subscribe free</a></p>`,
   ];
   return parts.filter(Boolean).join("\n");
 }
@@ -187,7 +200,7 @@ export function issueMain(n) {
 async function issue(slug) {
   if (!(UUID.test(slug) || SLUG.test(slug))) return null;
   const filter = UUID.test(slug) ? `id=eq.${slug}` : `slug=eq.${encodeURIComponent(slug)}`;
-  const rows = await sb(`newsletters?select=id,slug,subject,preheader,issue_number,edition,sent_at,updated_at,content&status=eq.sent&${filter}&limit=1`);
+  const [rows, proof] = await Promise.all([sb(`newsletters?select=id,slug,subject,preheader,issue_number,edition,sent_at,updated_at,content&status=eq.sent&${filter}&limit=1`), loadProof()]);
   if (rows === null) return { soft: true };   // database unreachable: serve the app, don't call it missing
   const n = rows[0];
   if (!n) return null;
@@ -199,7 +212,7 @@ async function issue(slug) {
   return {
     path, type: "article", published: n.sent_at, modified: n.updated_at ?? n.sent_at,
     title: `${n.subject} | The GP Pulse`, ogTitle: n.subject, description,
-    main: issueMain(n),
+    main: issueMain(n, { proof }), proof, source: "issue",
     jsonld: [
       {
         "@context": CTX, "@type": "NewsArticle", "@id": `${SITE.url}${path}#article`, mainEntityOfPage: `${SITE.url}${path}`,
@@ -221,10 +234,11 @@ async function deals() {
   const disclosed = rows.filter((d) => d.ev_ebitda_multiple != null).length;
   const quiet = rows.filter((d) => d.below_radar).length;
   const d = "Every lower middle market private equity deal The GP Pulse has covered: sponsor, target, type and sector, with enterprise value, EBITDA and multiple only where disclosed.";
-  const table = rows.length ? `<table><thead><tr><th>Date</th><th>Sponsor</th><th>Target</th><th>Type</th><th>Sector</th><th>EV</th><th>EBITDA</th><th>EV/EBITDA</th><th>Source</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${x.date ? esc(shortDate(x.date)) : "n/d"}</td><td>${esc(x.sponsor)}</td><td>${esc(x.target)}${x.hq_state ? ` (${esc(x.hq_state)})` : ""}</td><td>${DEAL_TYPE[x.deal_type] ?? "Deal"}${x.below_radar ? " · only here" : ""}</td><td>${esc(x.sector ?? "")}</td><td>${fmtMillions(x.enterprise_value_millions)}</td><td>${fmtMillions(x.ebitda_millions)}</td><td>${fmtMultiple(x.ev_ebitda_multiple)}</td><td>${x.below_radar ? "The GP Pulse" : link(x.source_url, x.source ?? "")}</td></tr>`).join("")}</tbody></table>` : "<p>The tracker fills in as issues go out.</p>";
+  const table = rows.length ? `<table><thead><tr><th>Date</th><th>Sponsor</th><th>Target</th><th>Type</th><th>Sector</th><th>EV</th><th>EBITDA</th><th>EV/EBITDA</th><th>Source</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${x.date ? esc(shortDate(x.date)) : "n/d"}</td><td>${firmLinks(x.sponsor)}</td><td>${targetLink(x)}${x.hq_state ? ` (${esc(x.hq_state)})` : ""}</td><td>${DEAL_TYPE[x.deal_type] ?? "Deal"}${x.below_radar ? " · only here" : ""}</td><td>${esc(x.sector ?? "")}</td><td>${fmtMillions(x.enterprise_value_millions)}</td><td>${fmtMillions(x.ebitda_millions)}</td><td>${fmtMultiple(x.ev_ebitda_multiple)}</td><td>${x.below_radar ? "The GP Pulse" : link(x.source_url, sourceLabel(x))}</td></tr>`).join("")}</tbody></table>` : "<p>The tracker fills in as issues go out.</p>";
+  const proof = proofCounts(rows);
   return {
     path: "/deals", title: TITLES["/deals"], description: d,
-    main: `<p class="k">Deal tracker</p><h1>Every LMM deal we've covered, with the terms that were actually disclosed.</h1><p>Sponsor, target, type and sector for all of them. EV, EBITDA and multiple only where a party released them. Updated with each issue.</p>${rows.length ? `<p><strong>${rows.length}</strong> most recent deals shown. <strong>${disclosed}</strong> disclosed a multiple. <strong>${quiet}</strong> were reported only here.</p>` : ""}${table}<p class="m">n/d = not disclosed. We don't estimate. Medians by sector and size are on <a href="/comps">Comps</a>; sponsors ranked by activity are on <a href="/sponsors">Sponsors</a>.</p>`,
+    main: `<p class="k">Deal tracker</p><h1>Every LMM deal we've covered, with the terms that were actually disclosed.</h1><p>Sponsor, target, type and sector for all of them. EV, EBITDA and multiple only where a party released them. Updated with each issue.</p>${rows.length ? `<p><strong>${rows.length}</strong> most recent deals shown. <strong>${disclosed}</strong> disclosed a multiple. <strong>${quiet}</strong> were reported only here.</p>` : ""}<p>The same deals <a href="/deals/roundups">by week, month, sector and state</a>.</p>${signupBox({ source: "deals-ssr", proof, heading: "Get the new ones every weekday morning." })}${table}<p class="m">n/d = not disclosed. We don't estimate. Medians by sector and size are on <a href="/comps">Comps</a>; sponsors ranked by activity are on <a href="/sponsors">Sponsors</a>.</p>`, proof, source: "deals",
     jsonld: [webPage("CollectionPage", "/deals", "Lower middle market PE deal tracker", d), dataset("/deals", "The GP Pulse lower middle market deal tracker", d, ["Sponsor", "Target company", "Deal type", "Sector", "Enterprise value", "EBITDA", "EV/EBITDA multiple", "Announcement date"], rows[0]?.updated_at), crumbs([["Home", "/"], ["Deals", "/deals"]])],
     cache: 600,
   };
@@ -247,7 +261,7 @@ async function sponsors() {
 
 // One page per firm: every deal of theirs in the tracker. These answer the searches people
 // actually type ("<firm> acquisitions", "<firm> portfolio companies 2026").
-export function firmPage(slug, all, today = new Date()) {
+export function firmPage(slug, all, today = new Date(), proof = null) {
   const line = rankSponsors(all).find((l) => sponsorSlug(l.sponsor) === slug);
   if (!line || !isFirmName(line.sponsor)) return null;
   const name = line.sponsor;
@@ -260,15 +274,17 @@ export function firmPage(slug, all, today = new Date()) {
   const n = deals.length;
   const mix = [[line.platforms, "platform"], [line.addOns, "add-on"], [line.exits, "exit"]].filter(([c]) => c).map(([c, w]) => `${c} ${w}${c === 1 ? "" : "s"}`).join(", ");
   const d = `${name}: ${n} lower middle market deal${n === 1 ? "" : "s"} tracked by The GP Pulse${mix ? ` (${mix})` : ""}${latest ? `, most recently ${latest.target} in ${longDate(latest.date, { month: "long", year: "numeric" })}` : ""}.`;
-  const rows = deals.map((x) => `<tr><td>${x.date ? esc(shortDate(x.date)) : "n/d"}</td><td>${esc(DEAL_TYPE[x.deal_type] ?? "Deal")}</td><td>${esc(x.target)}${x.platform ? ` <span class="m">add-on to ${esc(x.platform)}</span>` : ""}</td><td>${esc(x.sector ?? "")}</td><td>${esc(x.hq_state ?? "")}</td><td>${fmtMillions(x.enterprise_value_millions)}</td><td>${x.below_radar ? "No press release" : link(x.source_url, x.source ?? "")}</td></tr>`).join("");
+  const rows = deals.map((x) => `<tr><td>${x.date ? esc(shortDate(x.date)) : "n/d"}</td><td>${esc(DEAL_TYPE[x.deal_type] ?? "Deal")}</td><td>${targetLink(x)}${x.platform ? ` <span class="m">add-on to ${esc(x.platform)}</span>` : ""}</td><td>${esc(x.sector ?? "")}</td><td>${esc(x.hq_state ?? "")}</td><td>${fmtMillions(x.enterprise_value_millions)}</td><td>${x.below_radar ? "No press release" : link(x.source_url, sourceLabel(x))}</td></tr>`).join("");
   const main = `<p class="k"><a href="/sponsors">Sponsors</a></p><h1>${esc(name)}: acquisitions and exits</h1>
 <p>The GP Pulse has tracked <strong>${n}</strong> deal${n === 1 ? "" : "s"} by ${esc(name)}${mix ? `: ${mix}` : ""}.${thisYear ? ` ${thisYear} ${thisYear === 1 ? "is" : "are"} dated ${year}.` : ""}${line.quiet ? ` ${line.quiet} had no press release.` : ""}${sectors.length ? ` Most are in ${esc(sectors.join(", "))}.` : ""} Counts are deals we found, not every deal the firm has done.</p>
 <table><thead><tr><th>Date</th><th>Type</th><th>Company</th><th>Sector</th><th>State</th><th>EV</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table>
-<p>Enterprise value appears only when a party disclosed it. A date of n/d means the deal was found on the firm's site with no date on it.</p>
-<p><a href="/#subscribe"><strong>Get the next ${esc(name)} deal the morning we find it.</strong></a> The GP Pulse is a free weekday briefing on lower middle market private equity; subscribers can follow a firm and get a note when it does a deal.</p>
-<p>See also: <a href="/sponsors">most active sponsors</a>, <a href="/deals">the full deal tracker</a>, <a href="/comps">disclosed multiples</a>.</p>`;
+<p>Enterprise value appears only when a party disclosed it. A date of n/d means the announcement carried no date.</p>
+${signupBox({ source: "sponsor", proof, heading: `Get the next ${name} deal the morning we log it.` })}
+<p>Subscribers can follow a firm and get a note when it does a deal.</p>
+<p>See also: <a href="/sponsors">most active sponsors</a>, <a href="/deals">the full deal tracker</a>, <a href="/deals/roundups">weekly and monthly roundups</a>, <a href="/comps">disclosed multiples</a>.</p>
+${forwardBlock(path, `${name}: acquisitions and exits`)}`;
   return {
-    path, title: `${name} Acquisitions and Portfolio Activity ${year} | The GP Pulse`.slice(0, 110), description: d.slice(0, 300), main,
+    path, title: `${name} Acquisitions and Portfolio Activity ${year} | The GP Pulse`.slice(0, 110), description: d.slice(0, 300), main, proof, source: "sponsor",
     // One deal is too thin a page to ask a search engine to index; it still works for readers.
     ...(n < 2 ? { robots: "noindex, follow" } : {}),
     jsonld: [
@@ -282,7 +298,50 @@ export function firmPage(slug, all, today = new Date()) {
 async function firm(slug) {
   const rows = await sb(`${DEAL_COLS}&limit=2000`);
   if (!rows) return { soft: true };
-  return firmPage(slug, cleanDeals(rows));
+  const all = cleanDeals(rows);
+  return firmPage(slug, all, new Date(), proofCounts(all));
+}
+
+// ---- Pages built from the tracker (api/_lib/tracker.js) ----------------------------------------
+
+async function tracker(build) {
+  const rows = await sb(`${DEAL_COLS}&limit=2000`);
+  if (!rows) return { soft: true };
+  const all = cleanDeals(rows);
+  return build(all, proofCounts(all));
+}
+const hub = () => tracker((all, proof) => hubPage(all, centralToday(), proof, TITLES["/deals/roundups"]));
+
+async function deal(slug) {
+  const id = dealIdFromSlug(slug);
+  if (!id) return null;
+  const rows = await sb(`deals?select=*&hidden=eq.false&id=gte.${id}-0000-0000-0000-000000000000&id=lte.${id}-ffff-ffff-ffff-ffffffffffff&limit=5`);
+  if (rows === null) return { soft: true };
+  const d = cleanDeals(rows.filter((x) => String(x.id).toLowerCase().startsWith(id)))[0];
+  if (!d) return null;
+  const q = (v) => encodeURIComponent(JSON.stringify({ deal_tracker: [{ target: v }] }));
+  const [issues, others, proof] = await Promise.all([
+    sb(`newsletters?select=id,slug,subject,issue_number,sent_at&status=eq.sent&content=cs.${q(d.target)}&order=sent_at.asc&limit=1`),
+    sb(`${DEAL_COLS}&sponsor=eq.${encodeURIComponent(d.sponsor)}&limit=20`),
+    loadProof(),
+  ]);
+  return dealPage(d, { issues: issues ?? [], others: cleanDeals(others ?? []), proof });
+}
+
+// The best recent issue, shown whole, for a visitor deciding whether to subscribe. Not indexed:
+// the issue has its own page in the archive.
+async function sample() {
+  const [rows, proof] = await Promise.all([sb(`newsletters?select=id,slug,subject,preheader,issue_number,edition,sent_at,updated_at,content&status=eq.sent&order=sent_at.desc&limit=8`), loadProof()]);
+  if (rows === null) return { soft: true };
+  const count = (n) => (Array.isArray(n.content?.deal_tracker) ? n.content.deal_tracker.length : 0);
+  const n = [...rows].sort((a, b) => count(b) - count(a))[0];
+  const d = "A full recent issue of The GP Pulse, the free weekday email on lower middle market private equity: the Lede, the deal ledger, funds and people moves.";
+  if (!n) return { path: "/sample", static: true, title: TITLES["/sample"], description: d, robots: "noindex, follow", main: `<h1>A sample issue</h1><p>The first issue lands here the morning it sends.</p>`, cache: 300 };
+  return {
+    path: "/sample", static: true, title: TITLES["/sample"], description: d, robots: "noindex, follow", proof, source: "sample",
+    main: `<p class="k">Sample issue</p><p>This is a recent issue exactly as it went out. Every weekday morning looks like this.</p>${issueMain(n, { proof, source: "sample" })}`,
+    cache: 900,
+  };
 }
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
@@ -347,7 +406,7 @@ async function pricing() {
 const simple = (path, title, description, main, cache = 3600) => async () => ({ path, title, description, main, jsonld: [webPage("WebPage", path, title.split(" | ")[0], description), crumbs([["Home", "/"], [title.split(" | ")[0].split(":")[0], path]])], cache });
 
 const ROUTES = {
-  "/": home, "/about": about, "/archive": archive, "/deals": deals, "/sponsors": sponsors, "/comps": comps, "/funds": funds, "/people-moves": people, "/pricing": pricing,
+  "/": home, "/deals/roundups": hub, "/sample": sample, "/about": about, "/archive": archive, "/deals": deals, "/sponsors": sponsors, "/comps": comps, "/funds": funds, "/people-moves": people, "/pricing": pricing,
   "/deal-stats": simple("/deal-stats", TITLES["/deal-stats"], "Weekly charts of lower middle market private equity deal volume, sector trends, deal types and disclosed valuation multiples, built from The GP Pulse tracker.", `<p class="k">Index</p><h1>Weekly deal stats</h1><p>Charts tracking lower middle market deal volume, sector trends, the mix of platforms and add-ons, fund activity and disclosed valuation multiples, built from the deals and funds in our tracker. The table behind them is on <a href="/deals">Deals</a>; medians are on <a href="/comps">Comps</a>.</p>`),
   "/tip": simple("/tip", TITLES["/tip"], "Send The GP Pulse a deal, a process or a number. Off the record, attributed by role only, and read by an editor before anything runs.", `<p class="k">Send a tip</p><h1>Seen a process? Heard a number? Tell the room.</h1><p>Everything here is off the record. We print it attributed by role only ("per a Southeast M&amp;A banker") unless you ask for credit. An editor reads every submission before anything runs, and nothing identifying a live, confidential process gets published without the sender's say-so.</p><p>The form needs JavaScript. You can also reply to any issue.</p>`),
   "/referrals": simple("/referrals", TITLES["/referrals"], "Share The GP Pulse and earn access to the searchable deal database, the quarterly multiples report and a first look at new data products.", `<p class="k">Referrals</p><h1>Referral program</h1><p>Share The GP Pulse with people who work in the lower middle market.</p><ul><li><strong>3 referrals:</strong> searchable LMM deal database</li><li><strong>10 referrals:</strong> quarterly LMM multiples and terms report</li><li><strong>25 referrals:</strong> quarterly subscriber call with the editor</li><li><strong>50 referrals:</strong> permanent founding-member credit</li></ul><p>Subscribe and you get your own referral link to send to people in your network.</p>`),
@@ -361,8 +420,10 @@ export const PUBLIC_PATHS = Object.keys(ROUTES);
 export async function render(path) {
   const p = path === "/" ? "/" : path.replace(/\/+$/, "");
   let page = null, soft = false;
-  if (ROUTES[p]) page = await ROUTES[p]();
-  else {
+  if (ROUTES[p]) {
+    const r = await ROUTES[p]();
+    if (r?.soft) soft = true; else page = r;
+  } else {
     const m = /^\/archive\/([^/]+)$/.exec(p);
     if (m) {
       let slug = m[1];
@@ -375,10 +436,18 @@ export async function render(path) {
       const r = await firm(f[1]);
       if (r?.soft) soft = true; else page = r;
     }
+    const t = /^\/deals\/(week|month|sector|state)\/([a-z0-9-]{2,60})$/.exec(p);
+    const one = !t && /^\/deals\/([a-z0-9-]{9,90})$/.exec(p);
+    if (t || one) {
+      const today = centralToday();
+      const r = one ? await deal(one[1])
+        : await tracker((all, proof) => (t[1] === "week" ? weekPage(t[2], all, today, proof) : t[1] === "month" ? monthPage(t[2], all, today, proof) : t[1] === "sector" ? sectorPage(t[2], all, proof) : statePage(t[2], all, proof)));
+      if (r?.soft) soft = true; else page = r;
+    }
   }
   if (page) return { status: 200, page };
   if (soft) {
-    return { status: 200, page: { path: p, title: "The GP Pulse", description: SITE.description, robots: "noindex, follow", main: `<h1>The GP Pulse</h1><p>This page is loading. If it does not appear, <a href="/archive">see the archive</a>.</p>`, cache: 0 } };
+    return { status: 200, page: { path: p, static: /^\/(sample$|deals\/)/.test(p), title: "The GP Pulse", description: SITE.description, robots: "noindex, follow", main: `<h1>The GP Pulse</h1><p>This page is loading. If it does not appear, <a href="/archive">see the archive</a>.</p>`, cache: 0 } };
   }
   return {
     status: 404,

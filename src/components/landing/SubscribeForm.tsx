@@ -7,7 +7,7 @@ import { ArrowRight, Loader2, Check, Copy } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { ROLE_OPTIONS, SITE } from "@/lib/site";
 import { cn } from "@/lib/utils";
-import { currentCampaign, sourceWithCampaign } from "@/lib/attribution";
+import { currentCampaign, currentRef, sourceWithCampaign } from "@/lib/attribution";
 
 interface Props {
   source?: string;
@@ -15,14 +15,15 @@ interface Props {
 }
 
 export const SubscribeForm = ({ source = "web", compact }: Props) => {
-  const [email, setEmail] = useState("");
+  const [searchParams] = useSearchParams();
+  // A signup box on a server-rendered page hands the address over as ?email= when it cannot send it itself.
+  const [email, setEmail] = useState(() => (searchParams.get("email") ?? "").slice(0, 200));
   const [isLoading, setIsLoading] = useState(false);
   const [done, setDone] = useState<null | { referral_code: string; prefs_token?: string; existing: boolean }>(null);
   const [role, setRole] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const { toast } = useToast();
-  const [searchParams] = useSearchParams();
-  const refCode = searchParams.get("ref");
+  const refCode = searchParams.get("ref") || currentRef() || null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

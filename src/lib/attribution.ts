@@ -39,3 +39,18 @@ export function currentCampaign(): string {
     return window.sessionStorage.getItem(KEY) ?? "";
   } catch { return tag; }
 }
+
+// A referral code (?ref=CODE) is kept the same way, so a reader who arrives on a referral link
+// and signs up on another page still counts for the subscriber who sent them.
+const REF_KEY = "gpp_ref";
+const cleanRef = (s: string | null) => (s ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+
+/** The referral code for this visit: the address first, then what an earlier page saved. */
+export function currentRef(): string {
+  if (typeof window === "undefined") return "";
+  const ref = cleanRef(new URLSearchParams(window.location.search).get("ref"));
+  try {
+    if (ref) { window.sessionStorage.setItem(REF_KEY, ref); return ref; }
+    return window.sessionStorage.getItem(REF_KEY) ?? "";
+  } catch { return ref; }
+}
