@@ -280,6 +280,7 @@ describe("routes", () => {
       const out = document_(SHELL, page);
       expect(out, p).not.toMatch(/<main>undefined|comundefined|<title><\/title>/);
       expect(out, p).toContain("<title>The GP Pulse</title>");
+      expect(out, p).not.toContain('src="/src/main.tsx"'); // the app has no screen for these addresses
     }
   });
   it("vercel.json sends the feeds and sitemap parts to their functions before the catch-all", () => {

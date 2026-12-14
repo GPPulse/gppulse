@@ -447,7 +447,7 @@ export async function render(path) {
   }
   if (page) return { status: 200, page };
   if (soft) {
-    return { status: 200, page: { path: p, title: "The GP Pulse", description: SITE.description, robots: "noindex, follow", main: `<h1>The GP Pulse</h1><p>This page is loading. If it does not appear, <a href="/archive">see the archive</a>.</p>`, cache: 0 } };
+    return { status: 200, page: { path: p, static: /^\/(sample$|deals\/)/.test(p), title: "The GP Pulse", description: SITE.description, robots: "noindex, follow", main: `<h1>The GP Pulse</h1><p>This page is loading. If it does not appear, <a href="/archive">see the archive</a>.</p>`, cache: 0 } };
   }
   return {
     status: 404,
