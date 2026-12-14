@@ -21,7 +21,7 @@ import { appendFile } from 'node:fs/promises';
 import * as cheerio from 'cheerio';
 import { get, pool, sleep, allowed, extractItems, extractTombstones, parseFeed, looksLikeFeed, classify, RELEVANT, nameMatcher, readSource, sourceKind, render, closeRenderer } from './lib.mjs';
 import { api, chunk } from './api.mjs';
-import { parseShard, inShard, crawlOrder, notFresh, deadline, giveUp } from './plan.mjs';
+import { parseShard, inShard, crawlOrder, notFresh, deadline, giveUp, searchOrder } from './plan.mjs';
 
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(`--${n}`);
@@ -452,7 +452,7 @@ async function main() {
   }
 
   if (searching && phases.has('gnews') && !clock.over(3 * 60_000)) {
-    const active = crawlOrder(firms.filter((f) => f.watchlist && (f.watch_tier ?? 4) <= Number(opt('gnews-tier', 2))));
+    const active = searchOrder(firms.filter((f) => f.watchlist && (f.watch_tier ?? 4) <= Number(opt('gnews-tier', 2))));
     const unread = firms.filter((f) => f.watchlist && (f.watch_tier ?? 4) > Number(opt('gnews-tier', 2)) && !f.news_url && !f.feed_url);
     console.log(`Searching Google News for the ${active.length} most active firms`);
     // Skip coverage of a headline the firm's own site already gave us this run.
