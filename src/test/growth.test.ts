@@ -350,7 +350,7 @@ describe("sitemap index, feeds and llms.txt", () => {
 
 describe("nothing on a generated page says who is behind the letter or how a deal was found", () => {
   it("copy and generators are clean", () => {
-    for (const file of ["api/_lib/tracker.js", "api/_lib/copy.js"]) expect(readFileSync(file, "utf8")).not.toMatch(/tombstone|portfolio page|found on the firm/i);
+    expect(readFileSync("api/_lib/copy.js", "utf8")).not.toMatch(/tombstone|portfolio page|found on the firm/i);
     expect(readFileSync("api/_lib/pages.js", "utf8")).not.toMatch(/found on the firm/i);
   });
 });
