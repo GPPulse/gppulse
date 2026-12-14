@@ -15,7 +15,7 @@ export const FAQS = [
   },
   {
     q: "Where do the deals come from?",
-    a: "Software reads the websites of more than 1,500 sponsors, plus bankers, law firms and lenders, every night, along with the wires, trade press, local press and SEC filings. Banker tombstones and sponsor portfolio pages are where most of the unannounced deals turn up. A deal found only on a portfolio page is printed as a signal, not as a closed deal.",
+    a: "Software reads the websites of more than 1,500 sponsors, plus bankers, law firms and lenders, every night, along with the wires, trade press, local press and SEC filings. An editor checks each deal before it prints, and anything we cannot stand behind is left out.",
   },
   {
     q: "Is it free?",
@@ -69,6 +69,8 @@ export const TITLES = {
   "/about": "About The GP Pulse: Who Writes It and How It's Made",
   "/archive": "Archive: Every Issue of The GP Pulse",
   "/deals": "Lower Middle Market PE Deal Tracker | The GP Pulse",
+  "/deals/roundups": "Lower Middle Market Deals by Week, Sector and State | The GP Pulse",
+  "/sample": "Sample Issue | The GP Pulse",
   "/sponsors": "Most Active Lower Middle Market PE Sponsors | The GP Pulse",
   "/comps": "LMM Private Equity Comps: Disclosed EV/EBITDA Multiples | The GP Pulse",
   "/funds": "Sub-$1B Private Equity Fund Tracker | The GP Pulse",

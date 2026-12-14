@@ -23,6 +23,9 @@ export const Footer = () => {
             </div>
             <nav className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
               <Link to="/deals" className="hover:text-foreground">Deals</Link>
+              {/* Plain links: these pages are server-rendered and the app has no screen for them. */}
+              <a href="/deals/roundups" className="hover:text-foreground">Roundups</a>
+              <a href="/sample" className="hover:text-foreground">Sample issue</a>
               <Link to="/sponsors" className="hover:text-foreground">Sponsors</Link>
               <Link to="/comps" className="hover:text-foreground">Comps</Link>
               <Link to="/pricing" className="hover:text-foreground">Pricing</Link>

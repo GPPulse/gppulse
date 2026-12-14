@@ -62,6 +62,111 @@ export function sponsorKey(name) {
 export const sponsorSlug = (name) => String(name ?? "").toLowerCase().replace(/&/g, " and ").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
 /** A sponsor field that is a firm's name, not a phrase the extractor left behind ("X's sponsor Y"). */
 export const isFirmName = (name) => { const n = String(name ?? "").trim(); return n.length >= 2 && n.length <= 60 && !/['’]s?\s|\bsponsor\b|\bbacked\b|\bportfolio\b/i.test(n); };
+/** Lower-case, hyphenated text for an address. */
+export const slugify = (s) => String(s ?? "").toLowerCase().replace(/&/g, " and ").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+/**
+ * The name printed beside a link to an announcement. The tracker stores the name of the feed a row
+ * came in on ("Google News — LMM deal sweep", "PR Newswire — M&A"); readers get the publisher only.
+ */
+export function sourceLabel(d) {
+  const raw = String(d?.source ?? "").split(/\s+[—–-]\s+/)[0].replace(/\s*\(\d+\)\s*$/, "").trim();
+  if (!raw || /^(google|bing)\s+news$/i.test(raw) || /^web search$/i.test(raw)) {
+    try { const h = new URL(d?.source_url).hostname.replace(/^www\./, ""); return /(^|\.)google\.com$|(^|\.)bing\.com$/.test(h) ? "News report" : h; } catch { return raw ? "News report" : ""; }
+  }
+  return raw;
+}
+
+// ---- Proof for the signup box: how many deals went into the tracker today and this week.
+const centralDay = (now) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(now);
+/** { today, week } counted on the day a deal entered the tracker (Central time). Rows as cleanDeals returns them. */
+export function proofCounts(rows, now = new Date()) {
+  const today = centralDay(now), from = centralDay(new Date(now.getTime() - 6 * 86400000));
+  let t = 0, w = 0;
+  for (const d of rows ?? []) {
+    if (!d || d.hidden || d.duplicate_of) continue;
+    const seen = d.first_seen_on ?? String(d.created_at ?? "").slice(0, 10);
+    if (!seen) continue;
+    if (seen === today) t++;
+    if (seen >= from && seen <= today) w++;
+  }
+  return { today: t, week: w };
+}
+/** The sentence under the signup heading, or "" when there is nothing to count. Never a made-up number. */
+export function proofLine(p) {
+  if (!p || !p.week) return "";
+  const n = (c) => `${c} deal${c === 1 ? "" : "s"}`;
+  return p.today ? `${n(p.today)} added to the tracker today, ${p.week} in the last 7 days.` : `${n(p.week)} added to the tracker in the last 7 days.`;
+}
+let proofCache = null;
+/** Counts for pages that do not load the tracker themselves; kept for five minutes. */
+export async function loadProof(now = new Date()) {
+  if (proofCache && now.getTime() - proofCache.at < 300000) return proofCache.value;
+  const rows = await sb("deals?select=first_seen_on,created_at,duplicate_of,hidden&hidden=eq.false&order=created_at.desc&limit=600");
+  if (!rows) return null;
+  proofCache = { at: now.getTime(), value: proofCounts(rows, now) };
+  return proofCache.value;
+}
+export const _resetProof = () => { proofCache = null; };
+
+/**
+ * A working signup form in the page's own HTML. With JavaScript it subscribes in place (see
+ * signupClient); without, it hands the address to the form on the home page.
+ * source: the form's name, stored on the subscriber ("deal", "roundup", "sponsor", "issue", ...).
+ */
+export function signupBox({ source = "page", proof = null, heading = "Get tomorrow's issue.", id = "" } = {}) {
+  const line = proofLine(proof);
+  return `<div class="sub"${id ? ` id="${id}"` : ""}><strong class="h">${esc(heading)}</strong><span>The GP Pulse is a free weekday email on lower middle market private equity.${line ? ` ${esc(line)}` : ""}</span><form data-sub="${esc(source)}" action="/#subscribe" method="get"><input type="email" name="email" required placeholder="you@yourfirm.com" autocomplete="email" aria-label="Email address"><button type="submit">Subscribe free</button></form><span class="m">Free. Weekday mornings at 6:00am ET. One click to leave. <a href="/sample">See a sample issue</a>.</span></div>`;
+}
+
+/** "Forward this": a mail link that carries the page's address, and the address itself to copy. */
+export function forwardBlock(path, title) {
+  const url = `${SITE.url}${path}`;
+  const mail = `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(`Thought you would want to see this, from The GP Pulse:\n\n${url}\n\nIt is a free weekday email on lower middle market private equity. Subscribe: ${SITE.url}/?utm_source=forward`)}`;
+  return `<div class="fw"><strong>Forward this.</strong> Know someone who works on deals this size? <a href="${esc(mail)}">Email them this page</a>, or copy the link: <code>${esc(url)}</code></div>`;
+}
+
+/**
+ * Runs in the browser (it is printed into the page with toString). Remembers the campaign and the
+ * referral code a visitor arrived with, the same way src/lib/attribution.ts does, and sends a
+ * signup from any form marked data-sub to the same endpoint the app's own form uses.
+ */
+export function signupClient(U, K, win) {
+  var w = win || window, doc = w.document, q = new w.URLSearchParams(w.location.search);
+  function clean(s) { return (s || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24); }
+  var src = clean(q.get("utm_source")), camp = clean(q.get("utm_campaign")), tag = src ? (camp ? src + ":" + camp : src) : "";
+  var ref = (q.get("ref") || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  try {
+    if (tag) w.sessionStorage.setItem("gpp_campaign", tag); else tag = w.sessionStorage.getItem("gpp_campaign") || "";
+    if (ref) w.sessionStorage.setItem("gpp_ref", ref); else ref = w.sessionStorage.getItem("gpp_ref") || "";
+  } catch (e) { /* private mode */ }
+  doc.addEventListener("submit", function (e) {
+    var f = e.target, name = f && f.getAttribute && f.getAttribute("data-sub");
+    if (!name || !U || !K || !w.fetch) return;
+    var input = f.querySelector("input[type=email]"), email = (input.value || "").toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return;
+    e.preventDefault();
+    var button = f.querySelector("button");
+    if (button) button.disabled = true;
+    var source = (tag ? name.slice(0, 16) + "|" + tag : name).slice(0, 60);
+    w.fetch(U + "/functions/v1/manage-subscribers", {
+      method: "POST", headers: { "content-type": "application/json", apikey: K, authorization: "Bearer " + K },
+      body: JSON.stringify({ action: "add", email: email, referral_code: ref || undefined, source: source }),
+    }).then(function (r) { return r.json().then(function (j) { if (!r.ok || !j || j.error) throw new Error("x"); return j; }); }).then(function (j) {
+      var box = f.parentNode, code = j.subscriber && j.subscriber.referral_code, existing = j.message === "Subscriber already exists";
+      var add = function (tagName, text, parent) { var el = doc.createElement(tagName); el.textContent = text; (parent || box).appendChild(el); return el; };
+      while (box.firstChild) box.removeChild(box.firstChild);
+      add("strong", existing ? "You're already on the list." : "You're in. The next issue arrives at 6:00am ET on the next weekday.").className = "h";
+      if (!existing) add("span", "A short welcome note is on its way. Drag it to Primary so issues do not land in Promotions.");
+      if (code && /^[A-Za-z0-9_-]+$/.test(code)) {
+        var p = add("p", "Know someone who should read this? Your referral link: ");
+        add("code", "https://thegppulse.com/?ref=" + code, p);
+        var a = add("a", "Track your referrals", add("p", ""));
+        a.href = "/referrals?code=" + code;
+      }
+    }).catch(function () { w.location.href = "/?email=" + encodeURIComponent(email) + "#subscribe"; });
+  });
+}
+
 const companyKey = (name) =>
   String(name ?? "").toLowerCase().replace(/&/g, " and ").replace(/\b(llc|l\.?p\.?|inc|corp|corporation|the|holdings|company|co|group)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -83,7 +188,10 @@ export function cleanDeals(rows) {
     const key = `${companyKey(d.target)}|${d.deal_type === "exit" ? "exit" : "in"}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ ...d, date: d.date_known === false ? null : d.announced_on });
+    // A date is unknown when the row says so and the date is only the day the row was made. A row
+    // marked unknown whose date is earlier than that was dated by whoever entered it: keep it.
+    const entered = d.announced_on && String(d.announced_on) < String(d.created_at ?? "").slice(0, 10);
+    out.push({ ...d, date: d.date_known === false && !entered ? null : d.announced_on });
   }
   return out;
 }
@@ -162,16 +270,26 @@ export async function loadShell(host) {
 export const _setShell = (s) => { shellCache = s; };
 
 const NAV = [["/deals", "Deals"], ["/sponsors", "Sponsors"], ["/comps", "Comps"], ["/pricing", "Loan pricing"], ["/funds", "Funds"], ["/people-moves", "People"], ["/archive", "Archive"], ["/about", "About"]];
-const FOOT = [["/deal-stats", "Index"], ["/tip", "Send a tip"], ["/referrals", "Referrals"], ["/privacy", "Privacy"], ["/feed.xml", "RSS"]];
+const FOOT = [["/deals/roundups", "Weekly roundups"], ["/sample", "Sample issue"], ["/deal-stats", "Index"], ["/tip", "Send a tip"], ["/referrals", "Referrals"], ["/privacy", "Privacy"], ["/feed.xml", "RSS"]];
 
 // Shown until the app starts, and for good to readers and crawlers that do not run JavaScript.
 // If the app has not started after four seconds (a blocked script, a failed download), it comes back.
-const STYLE = `<style>#ssr{max-width:760px;margin:0 auto;padding:24px 16px 64px;font:16px/1.6 Georgia,"Times New Roman",serif;color:#000}#ssr nav{font:13px/1.8 ui-sans-serif,system-ui,sans-serif;margin:0 0 24px}#ssr nav a{margin-right:14px;color:#000}#ssr h1{font:700 30px/1.2 ui-sans-serif,system-ui,sans-serif;margin:16px 0}#ssr h2{font:700 20px/1.3 ui-sans-serif,system-ui,sans-serif;margin:32px 0 8px;border-top:2px solid #000;padding-top:12px}#ssr h3{font:700 16px/1.4 ui-sans-serif,system-ui,sans-serif;margin:18px 0 4px}#ssr table{border-collapse:collapse;width:100%;font:13px/1.4 ui-sans-serif,system-ui,sans-serif}#ssr th,#ssr td{text-align:left;padding:6px 8px;border-bottom:1px solid #ddd;vertical-align:top}#ssr .k{font:700 11px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.12em}#ssr .m{color:#555;font-size:14px}#ssr a{color:#0f5c3e}.js #ssr{display:none}</style><script>(function(d){var e=d.documentElement;e.classList.add("js");setTimeout(function(){var r=d.getElementById("root");if(r&&d.getElementById("ssr"))e.classList.remove("js")},4000)})(document)</script>`;
+const STYLE = `<style>#ssr{max-width:760px;margin:0 auto;padding:24px 16px 64px;font:16px/1.6 Georgia,"Times New Roman",serif;color:#000}#ssr nav{font:13px/1.8 ui-sans-serif,system-ui,sans-serif;margin:0 0 24px}#ssr nav a{margin-right:14px;color:#000}#ssr h1{font:700 30px/1.2 ui-sans-serif,system-ui,sans-serif;margin:16px 0}#ssr h2{font:700 20px/1.3 ui-sans-serif,system-ui,sans-serif;margin:32px 0 8px;border-top:2px solid #000;padding-top:12px}#ssr h3{font:700 16px/1.4 ui-sans-serif,system-ui,sans-serif;margin:18px 0 4px}#ssr table{border-collapse:collapse;width:100%;font:13px/1.4 ui-sans-serif,system-ui,sans-serif}#ssr th,#ssr td{text-align:left;padding:6px 8px;border-bottom:1px solid #ddd;vertical-align:top}#ssr .k{font:700 11px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.12em}#ssr .m{color:#555;font-size:14px}#ssr a{color:#0f5c3e;text-decoration:underline}#ssr header>a,#ssr nav a{text-decoration:none}#ssr p{margin:10px 0}#ssr ul,#ssr ol{margin:8px 0 16px;padding-left:22px;list-style:revert}#ssr li{margin:6px 0}#ssr dd{margin:0 0 10px}#ssr .tw{overflow-x:auto}#ssr dl.f{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:16px 0;font:14px/1.5 ui-sans-serif,system-ui,sans-serif}#ssr dl.f dt{color:#555}#ssr dl.f dd{margin:0}#ssr .sub{border:2px solid #000;padding:16px;margin:24px 0;background:#f4f3ee;font:15px/1.5 ui-sans-serif,system-ui,sans-serif}#ssr .sub .h{display:block;font-size:18px;line-height:1.3;margin-bottom:4px}#ssr .sub form{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 8px}#ssr .sub input{flex:1 1 220px;min-width:0;height:44px;padding:0 12px;border:2px solid #000;border-radius:0;background:#fff;color:#000;font:16px ui-sans-serif,system-ui,sans-serif}#ssr .sub button{height:44px;padding:0 18px;border:2px solid #000;background:#000;color:#fff;font:700 15px ui-sans-serif,system-ui,sans-serif;cursor:pointer}#ssr .sub button:disabled{opacity:.5}#ssr .sub span{display:block}#ssr code{font:13px ui-monospace,monospace;word-break:break-all}#ssr .fw{border-top:1px solid #ddd;margin-top:32px;padding-top:12px;font:14px/1.6 ui-sans-serif,system-ui,sans-serif}.js #ssr{display:none}</style><script>(function(d){var e=d.documentElement;e.classList.add("js");setTimeout(function(){var r=d.getElementById("root");if(r&&d.getElementById("ssr"))e.classList.remove("js")},4000)})(document)</script>`;
 
-function frame(main) {
+function frame(main, page = {}) {
   const nav = (items) => items.map(([h, l]) => `<a href="${h}">${l}</a>`).join("");
-  return `<div id="ssr"><header><a href="/"><strong>THE GP PULSE</strong></a><nav aria-label="Sections">${nav(NAV)}<a href="/#subscribe"><strong>Subscribe</strong></a></nav></header><main>${main}</main><footer><h2>Get tomorrow's issue</h2><p>Free. Weekdays at 6:00am ET. <a href="/#subscribe">Subscribe to The GP Pulse</a>.</p><nav aria-label="More">${nav(FOOT)}</nav><p class="m">© ${new Date().getUTCFullYear()} The GP Pulse. Not investment advice. The editor's firm is excluded from coverage while its deals are live.</p></footer></div>`;
+  return `<div id="ssr"><header><a href="/"><strong>THE GP PULSE</strong></a><nav aria-label="Sections">${nav(NAV)}<a href="/#subscribe"><strong>Subscribe</strong></a></nav></header><main>${main}</main><footer><h2>Get tomorrow's issue</h2>${signupBox({ source: `${page.source ?? "page"}-foot`, proof: page.proof ?? null, heading: "Free. Weekdays at 6:00am ET.", id: page.static ? "subscribe" : "" })}<nav aria-label="More">${nav(FOOT)}</nav><p class="m">© ${new Date().getUTCFullYear()} The GP Pulse. Not investment advice. The editor's firm is excluded from coverage while its deals are live.</p></footer></div>`;
 }
+
+/** The signup script, with the public address and key of the database the app itself uses. */
+function signupScript() {
+  const j = (v) => JSON.stringify(v ?? "").replace(/</g, "\\u003c");
+  return `<script>(${signupClient.toString()})(${j(process.env.VITE_SUPABASE_URL)},${j(process.env.VITE_SUPABASE_PUBLISHABLE_KEY)})</script>`;
+}
+// A static page is the server's HTML and nothing else: the app's script is taken out of the shell
+// and the page is never hidden. Used for pages the app has no screen for (deals, roundups).
+const APP_SCRIPT = /\s*<script type="module"[^>]*><\/script>|\s*<link rel="modulepreload"[^>]*>/g;
+const HIDE = /\.js #ssr\{display:none\}|<script>\(function\(d\)\{var e=d\.documentElement[\s\S]*?<\/script>/g;
 
 export const ORG = {
   "@type": "NewsMediaOrganization",
@@ -216,13 +334,16 @@ export function document_(shell, page) {
     `<meta name="twitter:title" content="${esc(page.ogTitle ?? page.title)}">`,
     `<meta name="twitter:description" content="${esc(page.description)}">`,
     `<meta name="twitter:image" content="${esc(image)}">`,
+    `<link rel="alternate" type="application/rss+xml" title="The GP Pulse: new deals" href="${SITE.url}/deals/feed.xml">`,
+    `<link rel="alternate" type="application/feed+json" title="The GP Pulse" href="${SITE.url}/feed.json">`,
     ...(page.jsonld ?? []).map(ld),
-    STYLE,
+    page.static ? STYLE.replace(HIDE, "") : STYLE,
+    signupScript(),
   ].filter(Boolean).join("\n    ");
-  const body = frame(page.main);
+  const body = frame(page.main, page);
   if (!shell) {
     // No shell to be had (should not happen in production): a plain, complete page beats an error.
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head.replace(/\.js #ssr\{display:none\}/, "").replace(/<script>\(function[\s\S]*?<\/script>/, "")}</head><body>${body}</body></html>`;
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head.replace(HIDE, "")}</head><body>${body}</body></html>`;
   }
-  return shell.replace(HEAD, () => head).replace(BODY, () => body);
+  return (page.static ? shell.replace(APP_SCRIPT, "") : shell).replace(HEAD, () => head).replace(BODY, () => body);
 }
