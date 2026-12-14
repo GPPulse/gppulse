@@ -4,6 +4,7 @@ import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import { CONFIG } from "../_shared/config.ts";
 import { editorInbox } from "../_shared/inbox.ts";
 import { inSendWindow, SEND_WINDOW } from "../_shared/issue-day.ts";
+import { buildWindow, chicago, FRESH_HOURS, holdReason } from "../_shared/build.ts";
 
 // Pipeline entry point. Two ways to drive it:
 //
@@ -21,6 +22,7 @@ import { inSendWindow, SEND_WINDOW } from "../_shared/issue-day.ts";
 //        process-content · generate-newsletter · desk-report · desk-write · desk-edit · desk-headline ·
 //        generate-gp-index · send-newsletter · send-deal-alerts ·
 //        social-generate · social-post
+//        build-status (read-only; never logged): tells a scheduled GitHub build whether to hold back
 
 /** Auto-send never mails a draft older than this. The evening build to the morning send is about 13 hours. */
 const MAX_DRAFT_AGE_HOURS = 20;
@@ -92,7 +94,13 @@ serve(async (req: Request): Promise<Response> => {
       case "scrape-form-d": return finish(await call(supabaseUrl, serviceKey, "scrape-form-d"));
       case "reprocess-form-d": return finish(await call(supabaseUrl, serviceKey, "scrape-form-d", { reprocess: true }));
       // Filings stored before the matcher existed: re-read a batch and match it to watchlist sponsors.
-      case "match-form-d": return finish(await call(supabaseUrl, serviceKey, "scrape-form-d", { rematch: true, limit: Number(body.limit) || 100 }));
+      case "match-form-d": {
+        const res = await call(supabaseUrl, serviceKey, "scrape-form-d", { rematch: true, limit: Number(body.limit) || 100 });
+        // Until the owner applies the migration there is nothing to match against. That is a
+        // skipped step, not a failed night.
+        if (!res.ok && /migration \S+ has not been applied/.test(res.error ?? "")) { step.status = "skipped"; step.message = res.error; step.completedAt = new Date().toISOString(); return { step, extra: { done: true } }; }
+        return finish(res);
+      }
       case "scrape-pe-sources": return finish(await call(supabaseUrl, serviceKey, "scrape-pe-sources", { limit: 15 }));
       case "scrape-industry-news": return finish(await call(supabaseUrl, serviceKey, "scrape-industry-news"));
       case "scrape-people-moves": return finish(await call(supabaseUrl, serviceKey, "scrape-people-moves"));
@@ -176,6 +184,20 @@ serve(async (req: Request): Promise<Response> => {
   // ---- step mode (GitHub Action) -----------------------------------------------------------
   if (mode === "step") {
     const name = String(body.step ?? "");
+    // Read-only, and deliberately not written to pipeline_runs: a row there would look like a
+    // build in progress to scheduled-build.
+    if (name === "build-status") {
+      const now = new Date();
+      const since = new Date(now.getTime() - FRESH_HOURS * 3600_000).toISOString();
+      const { data: draft } = await supabase.from("newsletters").select("issue_number").in("edition", ["daily", "weekly"])
+        .in("status", ["draft", "approved", "scheduled", "sending"]).gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      const win = buildWindow(now);
+      const { data: backstop } = win ? await supabase.from("pipeline_backstop").select("run_id, finished, note").eq("day", chicago(now).day).eq("win", win).maybeSingle() : { data: null };
+      const { data: backstopRun } = backstop ? await supabase.from("pipeline_runs").select("steps, completed_at").eq("id", backstop.run_id).maybeSingle() : { data: null };
+      const hold = holdReason({ freshDraft: Boolean(draft), backstop: backstop ?? null, backstopRun: backstopRun ?? null, now });
+      const message = hold === "building" ? "the Supabase scheduler is building tonight's draft" : hold === "draft" ? `draft #${draft?.issue_number} already exists` : "no draft and no build running";
+      return json({ ok: true, hold, message });
+    }
     const runId: string | undefined = body.run_id;
     const { step, extra } = await runStep(name);
     if (runId) {

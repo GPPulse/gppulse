@@ -1,15 +1,18 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { buildWindow, chicago, FRESH_HOURS, nextStep, type Step, STEP_TIMEOUT_MS, TICK_BUDGET_MS } from "./logic.ts";
+import { buildWindow, chicago, FRESH_HOURS, isSupabaseRun, nextStep, type Step, STEP_TIMEOUT_MS, TICK_BUDGET_MS, withFreshDraft } from "./logic.ts";
 
-// Backstop for the nightly build, driven by pg_cron inside Supabase (public.trigger_scheduled_build).
+// The nightly build, driven by pg_cron inside Supabase (public.trigger_scheduled_build).
 //
-// The primary build is the GitHub Actions schedule (pipeline.yml). GitHub has started it hours
-// late and has dropped runs outright; on 2026-12-07 and 2026-12-08 no draft existed by morning
-// and no issue went out. This function builds the draft from inside Supabase when GitHub has not.
+// This is the primary trigger. GitHub Actions (pipeline.yml) is the fallback: its scheduler has
+// started the evening build 10 to 14 hours late and has dropped runs outright; on 2026-12-07 and
+// 2026-12-08 no draft existed by morning and no issue went out. A scheduled GitHub build asks
+// daily-newsletter-pipeline's build-status step first and holds back when this one is moving or
+// has already made tonight's draft, so the two never build the same night twice.
 //
 // pg_cron calls it every three minutes. Each call (a "tick") does a little work and returns:
 //   - Outside the build windows, or when a fresh draft exists, it does nothing.
-//   - Evening window: Sunday to Thursday from 6pm Central, for the next morning's issue.
+//   - Evening window: Sunday to Thursday from 5pm Central (6pm in summer; see EVENING_FROM_HOUR),
+//     for the next morning's issue. A usual night is done inside an hour; the target is 9pm.
 //   - Morning window: Monday to Friday before 7am Central, as the last chance before the send.
 //   - If another build (GitHub's) has been active in the last eight minutes, it waits.
 //   - Otherwise it runs the same steps as pipeline.yml, in the same order, through
@@ -51,23 +54,36 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (out) return json({ skipped: true, message: `Issue #${out.issue_number} already sent today` });
   }
 
-  // A fresh draft exists: the build happened.
+  const { data: state } = await supabase.from("pipeline_backstop").select("*").eq("day", today).eq("win", win).maybeSingle();
+  const setState = (patch: Record<string, unknown>) => supabase.from("pipeline_backstop").update(patch).eq("day", today).eq("win", win);
+  if (state?.busy_until && new Date(state.busy_until).getTime() > now.getTime()) return json({ skipped: true, message: "a step is in flight" });
+  if (state?.finished) return json({ skipped: true, message: `build already finished: ${state.note ?? ""}` });
+
+  // A fresh draft exists. Usually that means the build happened. But if it is the draft our own
+  // unfinished run just made, the writers' desk and the editor's preview are still to come.
   const since = new Date(now.getTime() - FRESH_HOURS * 3600_000).toISOString();
   const { data: draft } = await supabase.from("newsletters").select("issue_number, created_at")
     .in("edition", ["daily", "weekly"]).in("status", ["draft", "approved", "scheduled", "sending"]).gte("created_at", since)
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (draft) return json({ skipped: true, message: `Draft #${draft.issue_number} is ready` });
+  if (draft) {
+    let ourSteps: Step[] = [];
+    if (state && !state.finished) {
+      const { data: ours } = await supabase.from("pipeline_runs").select("steps").eq("id", state.run_id).maybeSingle();
+      ourSteps = Array.isArray(ours?.steps) ? (ours!.steps as Step[]) : [];
+    }
+    const what = withFreshDraft(state ?? null, ourSteps, Number(state?.attempts?.["generate-newsletter"] ?? 0) > 0);
+    if (what === "skip") return json({ skipped: true, message: `Draft #${draft.issue_number} is ready` });
+    if (what === "yield") {
+      if (!dryRun) await setState({ finished: true, busy_until: null, note: `draft #${draft.issue_number} was built by another run; stopped` });
+      return json({ skipped: true, message: `Draft #${draft.issue_number} was built by another run` });
+    }
+  }
 
-  // Recent full runs: ours (marked with a "backstop" step) or someone else's.
+  // Recent full runs by GitHub (ours carry a "backstop" step).
   const { data: runs } = await supabase.from("pipeline_runs").select("id, steps, started_at, completed_at")
     .eq("mode", "full").gte("started_at", new Date(now.getTime() - 5 * 3600_000).toISOString()).order("started_at", { ascending: false });
-  const isOurs = (r: { steps: unknown }) => Array.isArray(r.steps) && (r.steps as Step[]).some((s) => s.name === "backstop");
-  const other = (runs ?? []).find((r) => !isOurs(r) && r.completed_at && now.getTime() - new Date(r.completed_at).getTime() < 8 * 60_000);
+  const other = (runs ?? []).find((r) => !isSupabaseRun(r) && r.completed_at && now.getTime() - new Date(r.completed_at).getTime() < 8 * 60_000);
   if (other) return json({ skipped: true, message: "another build is running; waiting" });
-
-  const { data: state } = await supabase.from("pipeline_backstop").select("*").eq("day", today).eq("win", win).maybeSingle();
-  if (state?.busy_until && new Date(state.busy_until).getTime() > now.getTime()) return json({ skipped: true, message: "a step is in flight" });
-  if (state?.finished) return json({ skipped: true, message: `backstop already finished: ${state.note ?? ""}` });
 
   if (dryRun) return json({ dry_run: true, window: win, would: state ? "continue the backstop build" : "start a backstop build", run_id: state?.run_id ?? null });
 
@@ -83,12 +99,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (insErr) return json({ skipped: true, message: `another tick started first: ${insErr.message}` });
     await supabase.from("pipeline_runs").insert({
       id: runId, mode: "full", success: true, started_at: at, completed_at: at,
-      steps: [{ name: "backstop", status: "success", message: `backstop build: no draft by ${win === "evening" ? "6pm" : "this morning"} Central and no build running, so Supabase is building it`, startedAt: at, completedAt: at }],
+      steps: [{ name: "backstop", status: "success", message: `Supabase build: no draft ${win === "evening" ? "this evening" : "this morning"} and no build running, so the Supabase scheduler is building it`, startedAt: at, completedAt: at }],
     });
     console.log(`[scheduled-build] starting backstop run ${runId} (${win})`);
   }
 
-  const setState = (patch: Record<string, unknown>) => supabase.from("pipeline_backstop").update(patch).eq("day", today).eq("win", win);
   const readSteps = async (): Promise<Step[]> => {
     const { data } = await supabase.from("pipeline_runs").select("steps").eq("id", runId).maybeSingle();
     return Array.isArray(data?.steps) ? (data!.steps as Step[]) : [];

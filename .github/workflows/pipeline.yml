@@ -4,7 +4,11 @@
 # admin Pipeline tab shows the whole night as one run.
 #
 # Uses PIPELINE_SECRET (x-pipeline-secret header) so the service-role key never leaves Supabase.
-# GitHub cron is UTC and can lag by a few minutes; times are set 10 minutes early to absorb that.
+#
+# The evening build here is the FALLBACK. The primary trigger is Supabase's own scheduler
+# (pg_cron -> scheduled-build), which starts at 5pm Central (6pm in summer) and does not depend on
+# GitHub: GitHub started this cron 10 to 14 hours late on Dec 10 to Dec 14. A scheduled build
+# here first asks whether Supabase is building or has built tonight's draft, and holds back if so.
 name: Newsletter pipeline
 on:
   schedule:
@@ -62,7 +66,7 @@ jobs:
           # A run a person starts may send at any hour. A scheduled run may not: GitHub has fired
           # the morning send cron in the evening, and the function holds a draft outside the morning.
           [ "$LATE_OK" = "true" ] && extra="\"late_ok\":true${extra:+,$extra}"
-          body="{\"mode\":\"step\",\"step\":\"$1\",\"run_id\":\"$RUN_ID\",\"run_mode\":\"$RUN_MODE\"${extra:+,$extra}}"
+          body="{\"mode\":\"step\",\"step\":\"$1\",${RUN_ID:+\"run_id\":\"$RUN_ID\",}\"run_mode\":\"$RUN_MODE\"${extra:+,$extra}}"
           code=$(curl -sS -o out.json -w '%{http_code}' --max-time 300 -X POST "$FN" \
             -H "Content-Type: application/json" -H "x-pipeline-secret: $SECRET" -H "Authorization: Bearer $ANON" -d "$body")
           echo "== $1 → HTTP $code"; head -c 1500 out.json; echo
@@ -72,6 +76,21 @@ jobs:
         env:
           RUN_ID: ${{ steps.mode.outputs.run_id }}
           RUN_MODE: ${{ steps.mode.outputs.mode }}
+
+      # Scheduled builds only. A run a person starts always builds.
+      - name: Ask whether tonight's build is already under way
+        id: hold
+        if: github.event_name == 'schedule' && steps.mode.outputs.mode == 'full'
+        env: { RUN_ID: "", RUN_MODE: "full" }
+        run: |
+          # If the question cannot be asked, build: the generator itself never makes a second draft.
+          if ./step.sh build-status; then hold=$(jq -r '.hold // ""' out.json); else hold=""; fi
+          echo "hold=$hold" >> $GITHUB_OUTPUT
+          case "$hold" in
+            building) echo "::notice::Supabase is building tonight's draft; this run does nothing." ;;
+            draft) echo "::notice::Tonight's draft exists; this run scrapes and classifies for tomorrow but does not draft or run the desk." ;;
+            *) echo "No draft and no build running; building here." ;;
+          esac
 
       - name: Single step
         if: github.event.inputs.step != ''
@@ -87,7 +106,7 @@ jobs:
           ./step.sh "${{ github.event.inputs.step }}" "$extra"
 
       - name: Scrape
-        if: github.event.inputs.step == '' && contains(fromJSON('["full","scrape"]'), steps.mode.outputs.mode)
+        if: github.event.inputs.step == '' && contains(fromJSON('["full","scrape"]'), steps.mode.outputs.mode) && steps.hold.outputs.hold != 'building'
         env: { RUN_ID: "${{ steps.mode.outputs.run_id }}", RUN_MODE: "${{ steps.mode.outputs.mode }}" }
         run: |
           # Weekly (Sunday) or on demand: find feeds for any firm newsrooms not yet discovered
@@ -103,7 +122,7 @@ jobs:
           ./step.sh scrape-people-moves || true
 
       - name: Classify (loop until the queue is empty)
-        if: github.event.inputs.step == '' && contains(fromJSON('["full","scrape"]'), steps.mode.outputs.mode)
+        if: github.event.inputs.step == '' && contains(fromJSON('["full","scrape"]'), steps.mode.outputs.mode) && steps.hold.outputs.hold != 'building'
         env: { RUN_ID: "${{ steps.mode.outputs.run_id }}", RUN_MODE: "${{ steps.mode.outputs.mode }}" }
         run: |
           for i in $(seq 1 130); do
@@ -115,7 +134,7 @@ jobs:
           done
 
       - name: Draft the issue
-        if: github.event.inputs.step == '' && contains(fromJSON('["full","generate"]'), steps.mode.outputs.mode)
+        if: github.event.inputs.step == '' && contains(fromJSON('["full","generate"]'), steps.mode.outputs.mode) && steps.hold.outputs.hold == ''
         env: { RUN_ID: "${{ steps.mode.outputs.run_id }}", RUN_MODE: "${{ steps.mode.outputs.mode }}" }
         run: |
           # The weekly index goes first: Friday's week-in-review issue reads this week's narrative from it.
