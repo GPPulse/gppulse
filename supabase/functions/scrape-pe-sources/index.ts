@@ -22,11 +22,18 @@ const pressReleaseSelectors = [
   { containerSelector: '.post', titleSelector: 'h1, h2, h3', linkSelector: 'a' },
 ];
 
+// One slow site must not take the whole call with it. Before these limits a site that never
+// answered held the function until the platform killed it; the firm was then never stamped as
+// read, so it was first in line again the next night and the step failed every night.
+const FETCH_TIMEOUT_MS = 8_000;
+const RUN_BUDGET_MS = 75_000;
+
 async function fetchAndParseWebsite(url: string): Promise<ScrapedItem[]> {
   console.log(`Fetching: ${url}`);
   
   try {
     const response = await fetch(url, {
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -155,7 +162,11 @@ serve(async (req: Request): Promise<Response> => {
     let totalScraped = 0;
     const results: { source: string; items: number; error?: string }[] = [];
 
+    const startedAt = Date.now();
+    let skippedForTime = 0;
     for (const source of sources) {
+      // Out of time: leave the rest for the next run rather than be cut off mid-site.
+      if (Date.now() - startedAt > RUN_BUDGET_MS) { skippedForTime++; continue; }
       try {
         // Determine the URL to scrape
         let scrapeUrl = source.website_url;
@@ -169,7 +180,7 @@ serve(async (req: Request): Promise<Response> => {
           for (const path of commonPaths) {
             try {
               const testUrl = `${source.website_url.replace(/\/$/, '')}${path}`;
-              const testResponse = await fetch(testUrl, { method: 'HEAD' });
+              const testResponse = await fetch(testUrl, { method: 'HEAD', signal: AbortSignal.timeout(4_000) });
               if (testResponse.ok) {
                 scrapeUrl = testUrl;
                 break;
@@ -228,12 +239,14 @@ serve(async (req: Request): Promise<Response> => {
       } catch (error) {
         console.error(`Error processing source ${source.name}:`, error);
         results.push({ source: source.name, items: 0, error: String(error) });
+        // Stamp it anyway, so a site that fails goes to the back of the line instead of the front.
+        await supabase.from("pe_firm_sources").update({ last_scraped_at: new Date().toISOString() }).eq("id", source.id);
       }
     }
 
     return new Response(
       JSON.stringify({
-        message: `Scraped ${totalScraped} items from ${sources.length} sources`,
+        message: `Scraped ${totalScraped} items from ${sources.length - skippedForTime} sources${skippedForTime ? `; ${skippedForTime} left for the next run (out of time)` : ""}`,
         scraped: totalScraped,
         results,
       }),
