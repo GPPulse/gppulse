@@ -27,9 +27,9 @@ Settings → Secrets and variables → Actions. These drive `deploy-backend.yml`
 | `FIRECRAWL_API_KEY`, `RESEND_API_KEY` | from each service |
 | `SITE_URL` | `https://thegppulse.com` (or the Vercel URL for now), no trailing slash |
 | `NEWSLETTER_FROM` | `The GP Pulse <pulse@mail.thegppulse.com>` |
-| `NEWSLETTER_REPLY_TO` | `cschlotman@littlejohncapital.com` or a dedicated inbox |
+| `NEWSLETTER_REPLY_TO` | a dedicated inbox on the sending domain |
 | `NEWSLETTER_POSTAL_ADDRESS` | a real mailing address (CAN-SPAM) |
-| `NEWSLETTER_EDITOR_NAME` / `NEWSLETTER_EDITOR_TITLE` | `Carl Schlotman` / `Partner, Eaglehead Capital Management` |
+| `NEWSLETTER_EDITOR_NAME` / `NEWSLETTER_EDITOR_TITLE` | leave unset: the letter is unsigned |
 | `RESEND_WEBHOOK_SECRET` | from step 5 |
 | `FRED_API_KEY` | optional; HY spread in the ticker |
 | `AUTO_SEND` | `false` |
@@ -37,7 +37,7 @@ Settings → Secrets and variables → Actions. These drive `deploy-backend.yml`
 Push to `main` → the **Deploy backend** action deploys all edge functions and pushes every secret above into Supabase. Re-runs are safe. Schema migrations are applied by Claude through the Supabase connector when they're added to `supabase/migrations/`.
 
 ### 3. You as editor + subscriber
-Supabase → Authentication → Users → Add user (`cschlotman@littlejohncapital.com`, auto-confirm). Then SQL editor → paste `step3_admin_and_subscribe.sql`.
+Supabase → Authentication → Users → Add user (your own address, auto-confirm). Then SQL editor → paste `step3_admin_and_subscribe.sql`.
 
 ### 4. Sending domain (Resend)
 Add `mail.thegppulse.com` in Resend → Domains. Enter the three DNS records it shows (MX + SPF TXT + DKIM TXT) at your registrar, plus `_dmarc.mail.thegppulse.com` TXT `v=DMARC1; p=none;`. Verify. Until this is done Resend only delivers to your own address.

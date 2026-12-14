@@ -7,6 +7,7 @@
 // summaries with "Read more →", and a light centered footer.
 
 import {
+  briefParts,
   Article,
   DealRow,
   DEAL_TYPE_LABEL,
@@ -17,10 +18,13 @@ import {
   FundRow,
   MarketQuote,
   NewsletterContentV2,
+  PartnerUnit,
   RadarItem,
   Scoreboard,
   Stat,
 } from "./content.ts";
+import { partnerLink } from "./partners.ts";
+import { mailLink } from "./links.ts";
 
 export const escapeHtml = (s: string | null | undefined): string =>
   (s ?? "")
@@ -68,6 +72,8 @@ export interface IssueEmailOptions {
   editorName: string;
   editorTitle: string;
   trackingPixel?: string;
+  /** The issue's id, carried on partner links so a click is counted against the right issue. */
+  newsletterId?: string | null;
   /** The editor's own draft (test send). Shows where each item came from and which are unconfirmed. Never set for subscribers. */
   editorView?: boolean;
 }
@@ -95,12 +101,13 @@ const sectionLabel = (text: string, sub?: string, variant: BadgeVariant = "defau
 const body = (inner: string, pad = "16px 24px 24px 24px") =>
   `<tr><td style="padding:${pad};">${inner}</td></tr>`;
 
-const link = (href: string | null | undefined, text: string, bold = true) =>
+// Outside links go through mailLink: no redirectors, no shorteners, https only.
+const link = (raw: string | null | undefined, text: string, bold = true, href = mailLink(raw)) =>
   href
     ? `<a href="${escapeHtml(href)}" style="color:${INK};text-decoration:none;${bold ? "font-weight:700;" : ""}">${escapeHtml(text)}</a>`
     : `<span style="color:${INK};${bold ? "font-weight:700;" : ""}">${escapeHtml(text)}</span>`;
 
-const readMore = (href: string | null | undefined) =>
+const readMore = (raw: string | null | undefined, href = mailLink(raw)) =>
   href ? ` <a href="${escapeHtml(href)}" style="color:${INK};text-decoration:none;font-weight:500;margin-left:4px;white-space:nowrap;">Read more &rarr;</a>` : "";
 
 const chip = (text: string, dark = false) =>
@@ -242,9 +249,19 @@ function headlines(items: Article[], editorView = false): string {
   return sectionLabel("Top Headlines", undefined, "default") + body(rows);
 }
 
+// A deal with nothing more to say than the fact of it: one line, no chips, no take, no file.
+const VERB = (d: DealRow) => d.deal_type === "exit" ? "exits" : d.deal_type === "add-on" ? "adds on" : d.deal_type === "recap" ? "recaps" : d.deal_type === "growth" ? "invests in" : "acquires";
+const briefLine = (d: DealRow, editorView = false) => `
+  <div style="font-family:${SANS};font-size:13px;line-height:1.55;color:${BODY};margin-top:9px;">
+    ${d.sector ? `<span style="font-family:${MONO};font-size:10px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};margin-right:6px;">${escapeHtml(d.sector)}</span>` : ""}${((p: [string, string]) => `${p[0] ? `<strong style="color:${INK};">${escapeHtml(p[0])}</strong>` : ""}${escapeHtml(p[1])}`)(briefParts(d))}
+    ${draftNote(editorView, [d.source])}
+  </div>`;
+
 function dealTracker(deals: DealRow[], weekly = false, editorView = false): string {
   if (!deals?.length) return "";
-  const rows = deals
+  const full = deals.filter((d) => d.tier !== "brief");
+  const briefs = deals.filter((d) => d.tier === "brief");
+  const rows = full
     .map((d, i) => {
       const facts: string[] = [];
       if (d.sector) facts.push(d.sector);
@@ -253,11 +270,10 @@ function dealTracker(deals: DealRow[], weekly = false, editorView = false): stri
       if (d.ev_ebitda_multiple) facts.push(fmtMultiple(d.ev_ebitda_multiple));
       if (d.hq_state) facts.push(d.hq_state);
       if (d.seller_type && d.seller_type !== "unknown") facts.push(`${d.seller_type}-owned seller`.replace("sponsor-owned seller", "sponsor seller").replace("corporate-owned seller", "corporate carve-out"));
-      const verb = d.deal_type === "exit" ? "exits" : d.deal_type === "add-on" ? "adds on" : d.deal_type === "recap" ? "recaps" : d.deal_type === "growth" ? "invests in" : "acquires";
       const parties = [d.advisors ? `Advisors: ${d.advisors}` : "", d.lender ? `Debt: ${d.lender}` : ""].filter(Boolean).join("  ·  ");
       return item(`
-        <div style="margin-bottom:6px;">${chip(DEAL_TYPE_LABEL[d.deal_type] ?? "Deal", !!d.featured)}${d.featured ? chip("Deal of the day", true) : ""}${d.first_seen ? chip(`First here ${new Date(d.first_seen + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`, true) : ""}</div>
-        <div style="font-family:${SANS};font-size:14px;line-height:1.4;color:${INK};"><strong>${escapeHtml(d.sponsor)}</strong> ${verb} ${link(d.source_url, d.target)}${d.platform && d.deal_type === "add-on" ? ` <span style="color:${MUTED};">via ${escapeHtml(d.platform)}</span>` : ""}</div>
+        <div style="margin-bottom:6px;">${chip(DEAL_TYPE_LABEL[d.deal_type] ?? "Deal", !!d.featured)}${d.featured ? chip(weekly ? "Deal of the week" : "Deal of the day", true) : ""}${d.first_seen ? chip(`First here ${new Date(d.first_seen + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`, true) : ""}</div>
+        <div style="font-family:${SANS};font-size:14px;line-height:1.4;color:${INK};"><strong>${escapeHtml(d.sponsor)}</strong> ${VERB(d)} ${link(d.source_url, d.target)}${d.platform && d.deal_type === "add-on" ? ` <span style="color:${MUTED};">via ${escapeHtml(d.platform)}</span>` : ""}</div>
         ${facts.length ? meta(facts.join("  ·  ")) : ""}
         ${summary(d.summary)}
         ${parties ? `<div style="font-family:${SANS};font-size:12px;color:${BODY};margin-top:4px;">${escapeHtml(parties)}</div>` : ""}
@@ -266,7 +282,15 @@ function dealTracker(deals: DealRow[], weekly = false, editorView = false): stri
         ${draftNote(editorView, [d.source])}`, i);
     })
     .join("");
-  return sectionLabel(weekly ? "This Week's Deals" : "Deal Tracker", weekly ? `${deals.length} tracked · ${deals.filter((d) => d.ev_ebitda_multiple).length} with disclosed multiples` : "announced today, with our file on each", "default") + body(rows);
+  const briefBlock = briefs.length
+    ? `<div style="margin-top:${full.length ? 22 : 0}px;${full.length ? `border-top:1px solid ${LINE};padding-top:14px;` : ""}">
+        <span style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;">In brief</span>
+        ${briefs.map((d) => briefLine(d, editorView)).join("")}
+      </div>`
+    : "";
+  const multiples = deals.filter((d) => d.ev_ebitda_multiple).length;
+  const sub = weekly ? `${deals.length} tracked${multiples ? ` · ${multiples} with disclosed multiples` : ""}` : briefs.length ? `${deals.length} announced today` : "announced today, with our file on each";
+  return sectionLabel(weekly ? "This Week's Deals" : "Deal Tracker", sub, "default") + body(rows + briefBlock);
 }
 
 function fundTracker(funds: FundRow[], weekly = false, editorView = false): string {
@@ -430,6 +454,40 @@ function pollBlock(c: NewsletterContentV2, o: IssueEmailOptions): string {
   return out;
 }
 
+// ---- paid placements -----------------------------------------------------------
+// Always labelled, always boxed apart from the reporting, never in the editor's voice.
+
+function partnerUnits(c: NewsletterContentV2, o: IssueEmailOptions, placement: "presenting" | "mid"): string {
+  const u = (c.partners ?? []).find((x) => x.placement === placement);
+  if (!u) return "";
+  const href = partnerLink(o.siteUrl, u, o.newsletterId);
+  const label = placement === "presenting" ? "Presented by" : "A word from our partner";
+  const logo = u.logo_url ? `<a href="${escapeHtml(href)}"><img src="${escapeHtml(u.logo_url)}" alt="${escapeHtml(u.advertiser)}" height="28" style="height:28px;width:auto;display:block;margin:0 0 10px 0;"></a>` : "";
+  return `
+  <tr><td style="${RULE_MARK}padding:20px 24px;background-color:${SOFT};">
+    <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;margin-bottom:10px;">${label} ${escapeHtml(u.advertiser)}</div>
+    ${logo}
+    ${u.headline ? `<div style="font-family:${SANS};font-size:17px;line-height:1.35;font-weight:700;color:${INK};margin:0 0 6px 0;"><a href="${escapeHtml(href)}" style="color:${INK};text-decoration:none;">${escapeHtml(u.headline)}</a></div>` : ""}
+    <div style="font-family:${SANS};font-size:14px;line-height:1.6;color:${BODY};">${escapeHtml(u.body)}</div>
+    <div style="margin-top:12px;"><a href="${escapeHtml(href)}" style="display:inline-block;background-color:${INK};color:#ffffff;font-family:${SANS};font-size:13px;font-weight:700;text-decoration:none;padding:9px 16px;border-radius:6px;">${escapeHtml(u.cta_text || "Learn more")} &rarr;</a></div>
+  </td></tr>`;
+}
+
+function classifieds(c: NewsletterContentV2, o: IssueEmailOptions): string {
+  const list = (c.partners ?? []).filter((x) => x.placement === "classified");
+  if (!list.length) return "";
+  const rows = list.map((u) => {
+    const href = partnerLink(o.siteUrl, u, o.newsletterId);
+    return `<div style="font-family:${SANS};font-size:13px;line-height:1.55;color:${BODY};margin-top:8px;"><a href="${escapeHtml(href)}" style="color:${INK};font-weight:700;text-decoration:underline;">${escapeHtml(u.headline || u.advertiser)}</a>: ${escapeHtml(u.body)}</div>`;
+  }).join("");
+  return `
+  <tr><td style="${RULE_MARK}padding:20px 24px;">
+    <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;">Classifieds · paid</div>
+    ${rows}
+    <div style="font-family:${SANS};font-size:11px;color:${FAINT};margin-top:10px;"><a href="${escapeHtml(o.siteUrl)}/advertise" style="color:${FAINT};text-decoration:underline;">Put your firm in front of this list</a></div>
+  </td></tr>`;
+}
+
 // ---- whole issue -------------------------------------------------------------
 
 export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): string {
@@ -445,8 +503,10 @@ export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): 
   // First block sits directly under the ticker/masthead rule: drop its top rule.
   const blocks = [
     editorsNote(c, o, greeting),
+    partnerUnits(c, o, "presenting"),
     belowRadar(c.below_radar, o.editorView),
     dealTracker(c.deal_tracker, weekly, o.editorView),
+    partnerUnits(c, o, "mid"),
     editorItems("On the Market", "processes we're hearing about", c.on_the_market, "outline", true),
     scoreboard(c.scoreboard, weekly),
     fundTracker(c.fund_tracker, weekly, o.editorView),
@@ -458,6 +518,7 @@ export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): 
     theRead(c),
     editorItems("Jobs", "open seats in the LMM", c.jobs, "secondary"),
     pollBlock(c, o),
+    classifieds(c, o),
     closing,
     sendUsYourClosing(c, o),
     referralBlock(o),
@@ -554,8 +615,9 @@ export function renderWelcomeEmail(o: WelcomeOptions): string {
       <tr><td valign="top" style="font-family:${MONO};font-size:13px;color:${INK};padding:0 10px 0 0;">02</td><td style="font-family:${SANS};font-size:14.5px;line-height:1.55;color:${INK};"><strong>Share it.</strong> Three referrals unlocks the searchable deal database. Ten gets you the quarterly LMM multiples report. Your link:<br><a href="${escapeHtml(o.referralUrl)}" style="font-family:${MONO};font-size:12px;color:${INK};">${escapeHtml(o.referralUrl)}</a></td></tr>
     </table>
     ${o.latestIssueUrl ? p(`Want a taste now? <a href="${escapeHtml(o.latestIssueUrl)}" style="color:${INK};font-weight:700;">Read the latest issue.</a>`) : ""}
-    ${p(`Add this address to your contacts so we don't end up in Promotions. See you tomorrow morning.`)}
-    <p style="font-family:${SANS};font-size:13px;color:${MUTED};margin:0;">— ${escapeHtml(o.editorName)}, ${escapeHtml(o.editorTitle)}</p>
+    ${p(`<strong>One favor, and it takes ten seconds:</strong> hit reply and tell us what you cover (sector, check size, or just your firm). A reply tells your mail system this is a letter you asked for, which is what keeps tomorrow's issue out of junk. It also tells us what to dig for.`)}
+    ${p(`If this landed in junk or Promotions, move it to your inbox and add this address to your contacts. See you tomorrow morning.`)}
+    <p style="font-family:${SANS};font-size:13px;color:${MUTED};margin:0;">— The GP Pulse</p>
   </td></tr>
   <tr><td style="padding:18px 28px 22px 28px;"><table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border-top:2px solid ${INK};"><tr><td style="padding-top:12px;font-family:${SANS};font-size:11.5px;line-height:1.7;color:${MUTED};">
     <a href="${escapeHtml(o.preferencesUrl)}" style="color:${MUTED};">Preferences</a> &nbsp;·&nbsp; <a href="${escapeHtml(o.unsubscribeUrl)}" style="color:${MUTED};">Unsubscribe</a><br>${escapeHtml(o.postalAddress)}

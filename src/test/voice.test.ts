@@ -48,16 +48,16 @@ describe("no source lines in what readers see", () => {
       { headline: "Linx Partners acquired Palmetto State Transportation", body: "A South Carolina trucking company.", found_via: "Banker tombstone", source: "MelCap Partners", source_url: "https://melcap.example/transactions", confirmed: true },
       { headline: "Brydon Group appears to have added NLign", body: "Neither side has confirmed a deal.", found_via: "Portfolio page", source: "The Brydon Group", source_url: "https://brydon.example/portfolio", confirmed: false },
     ] };
-    const html = renderIssueEmail(c as never, { siteUrl: "https://thegppulse.com", issueNumber: 16, issueDate: new Date("2026-11-25T12:00:00Z"), subject: "s", preheader: "p", webUrl: "https://thegppulse.com/archive/x", preferencesUrl: "https://thegppulse.com/preferences", unsubscribeUrl: "https://thegppulse.com/unsubscribe", postalAddress: "Austin, TX", editorName: "Carl Schlotman", referralCount: 0, referralUrl: "https://thegppulse.com/?r=1" } as never);
+    const html = renderIssueEmail(c as never, { siteUrl: "https://thegppulse.com", issueNumber: 16, issueDate: new Date("2026-11-25T12:00:00Z"), subject: "s", preheader: "p", webUrl: "https://thegppulse.com/archive/x", preferencesUrl: "https://thegppulse.com/preferences", unsubscribeUrl: "https://thegppulse.com/unsubscribe", postalAddress: "Springfield, IL", editorName: "Jordan Reyes", referralCount: 0, referralUrl: "https://thegppulse.com/?r=1" } as never);
     expect(html).toContain("Palmetto State Transportation");
     expect(html).not.toContain("UNCONFIRMED");
     expect(html).not.toMatch(/tombstone|Portfolio page|Found at|melcap\.example|brydon\.example|no press release/i);
     expect(html).toContain("Closed a deal?");
   });
 
-  const opts = { siteUrl: "https://thegppulse.com", issueNumber: 20, issueDate: new Date("2026-12-02T12:00:00Z"), subject: "s", preheader: "p", webUrl: "w", preferencesUrl: "p", unsubscribeUrl: "u", postalAddress: "Austin, TX", editorName: "Carl Schlotman", editorTitle: "Partner, Eaglehead Capital Management", referralCount: 0, referralUrl: "r" };
+  const opts = { siteUrl: "https://thegppulse.com", issueNumber: 20, issueDate: new Date("2026-12-02T12:00:00Z"), subject: "s", preheader: "p", webUrl: "w", preferencesUrl: "p", unsubscribeUrl: "u", postalAddress: "Springfield, IL", editorName: "Jordan Reyes", editorTitle: "Partner, Harbor Hill Partners", referralCount: 0, referralUrl: "r" };
   const full = { ...emptyContent("daily"),
-    editors_note: { headline: "Brydon keeps buying", paragraphs: ["One paragraph."], byline: "Carl Schlotman" },
+    editors_note: { headline: "Brydon keeps buying", paragraphs: ["One paragraph."], byline: "Jordan Reyes" },
     by_the_numbers: [{ value: "7", label: "deals", context: "this week" }],
     below_radar: [{ headline: "Brydon Group adds NLign", body: "NLign is now a Brydon Group portfolio company.", found_via: "Portfolio page", source: "The Brydon Group", source_url: "https://brydon.example/portfolio", confirmed: false }],
     top_headlines: [{ title: "A headline", summary: "A summary.", source: "PR Newswire", source_url: "https://example.com/a" }],
@@ -69,7 +69,7 @@ describe("no source lines in what readers see", () => {
     const html = renderIssueEmail(full as never, opts as never);
     expect(html).toContain("Brydon Group adds NLign");
     expect(html).toContain("See you tomorrow.");
-    expect(html).not.toMatch(/Schlotman|Eaglehead|By the Numbers|PR Newswire|SEC filing|SEC Form D|UNCONFIRMED|Portfolio page|Draft only/i);
+    expect(html).not.toMatch(/Reyes|Harbor Hill|By the Numbers|PR Newswire|SEC filing|SEC Form D|UNCONFIRMED|Portfolio page|Draft only/i);
   });
 
   it("the editor's test send shows where each item came from", () => {
@@ -78,7 +78,7 @@ describe("no source lines in what readers see", () => {
     expect(html).toContain("Portfolio page");
     expect(html).toContain("Draft only: PR Newswire");
     expect(html).toContain("Draft only: SEC Form D");
-    expect(html).not.toMatch(/By the Numbers|— Carl Schlotman/);
+    expect(html).not.toMatch(/By the Numbers|— Jordan Reyes/);
   });
 });
 
@@ -112,8 +112,8 @@ describe("weekend reading", () => {
     expect(weekendLabel(new Date("2026-11-25T12:00:00Z"))).toBe("the weekend of Nov 28");
   });
   it("renders the Saturday edition", () => {
-    const c = { ...emptyContent("special"), editors_note: { headline: "Three memos and a history lesson", paragraphs: ["Read the second one first."], byline: "Carl Schlotman" }, weekend_reads: [{ title: "On Bubble Watch", publisher: "Oaktree Capital", url: "https://www.oaktree.example/memo", note: "Marks lays out what he checks before calling a top.", minutes: 20 }] };
-    const html = renderIssueEmail(c as never, { siteUrl: "https://thegppulse.com", issueNumber: 17, issueDate: new Date("2026-11-28T12:00:00Z"), subject: "s", preheader: "p", webUrl: "w", preferencesUrl: "p", unsubscribeUrl: "u", postalAddress: "Austin, TX", editorName: "Carl Schlotman", referralCount: 0, referralUrl: "r" } as never);
+    const c = { ...emptyContent("special"), editors_note: { headline: "Three memos and a history lesson", paragraphs: ["Read the second one first."], byline: "Jordan Reyes" }, weekend_reads: [{ title: "On Bubble Watch", publisher: "Oaktree Capital", url: "https://www.oaktree.example/memo", note: "Marks lays out what he checks before calling a top.", minutes: 20 }] };
+    const html = renderIssueEmail(c as never, { siteUrl: "https://thegppulse.com", issueNumber: 17, issueDate: new Date("2026-11-28T12:00:00Z"), subject: "s", preheader: "p", webUrl: "w", preferencesUrl: "p", unsubscribeUrl: "u", postalAddress: "Springfield, IL", editorName: "Jordan Reyes", referralCount: 0, referralUrl: "r" } as never);
     expect(html).toContain("Weekend Reading");
     expect(html).toContain("Oaktree Capital");
     expect(html).toContain("20 min");

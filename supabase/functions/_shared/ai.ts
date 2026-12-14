@@ -172,6 +172,61 @@ export async function chat(_apiKey: string, system: string, user: string, opts: 
   throw new Error(`All AI providers failed: ${errors.join(" | ")}`);
 }
 
+export interface ResearchFact { text: string; urls: string[] }
+
+/**
+ * A researcher with web search (Anthropic's server-side search tool). Returns only the sentences
+ * the model tied to a source: text the API marked with a citation, and the pages it came from.
+ * Anything the model wrote without a citation is dropped, so nothing here rests on its memory.
+ * Returns [] when Anthropic is not configured, search is off for the account, or the call fails;
+ * the issue is written without outside facts in that case.
+ */
+export async function research(system: string, user: string, opts: { maxSearches?: number; maxTokens?: number; timeoutMs?: number; blockedDomains?: string[] } = {}): Promise<ResearchFact[]> {
+  if (!keyFor("anthropic")) return [];
+  const model = pickModel("anthropic", providerOrder()[0] === "anthropic", { tier: "editorial" });
+  const tool: Record<string, unknown> = { type: "web_search_20250305", name: "web_search", max_uses: opts.maxSearches ?? 3 };
+  if (opts.blockedDomains?.length) tool.blocked_domains = opts.blockedDomains;
+  type Block = { type: string; text?: string; citations?: { url?: string }[] };
+  const messages: { role: string; content: unknown }[] = [{ role: "user", content: user }];
+  const blocks: Block[] = [];
+  const deadline = Date.now() + (opts.timeoutMs ?? 80_000);
+  try {
+    // A long search turn can pause; the paused turn is sent back unchanged to finish. Once is enough here.
+    for (let turn = 0; turn < 2; turn++) {
+      const left = deadline - Date.now();
+      if (left < 5_000) break;
+      const r = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "x-api-key": keyFor("anthropic")!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model, system, max_tokens: (opts.maxTokens ?? 1200) + 2048, thinking: { type: "adaptive" }, output_config: { effort: "low" }, tools: [tool], messages }),
+      }, left);
+      if (!r.ok) { console.warn(`[research] ${r.status}: ${(await r.text()).slice(0, 200)}`); break; }
+      const d = await r.json();
+      blocks.push(...((d.content ?? []) as Block[]));
+      if (d.stop_reason !== "pause_turn") break;
+      messages.push({ role: "assistant", content: d.content });
+    }
+  } catch (e) {
+    console.warn(`[research] failed: ${String(e).slice(0, 200)}`);
+  }
+  return citedFacts(blocks);
+}
+
+/** The cited sentences in a search response. Exported for the unit test. */
+export function citedFacts(blocks: { type: string; text?: string; citations?: { url?: string }[] | null }[]): ResearchFact[] {
+  const out: ResearchFact[] = [];
+  const seen = new Set<string>();
+  for (const b of blocks) {
+    if (b.type !== "text" || !b.citations?.length) continue;
+    const text = (b.text ?? "").replace(/\s+/g, " ").replace(/^[\s\-•*\d.)]+/, "").trim();
+    const urls = [...new Set(b.citations.map((c) => c.url ?? "").filter((u) => /^https?:\/\//.test(u)))];
+    if (text.length < 25 || !urls.length || seen.has(text.toLowerCase())) continue;
+    seen.add(text.toLowerCase());
+    out.push({ text: text.slice(0, 400), urls: urls.slice(0, 3) });
+  }
+  return out;
+}
+
 /** True when at least one provider key is present. Functions use this to skip AI steps gracefully. */
 export function aiConfigured(): boolean {
   return providerOrder().length > 0;
@@ -200,8 +255,10 @@ export function parseJSON<T>(text: string): T | null {
 export const HOUSE_STYLE = `You write for The GP Pulse, a morning briefing read by partners, principals and VPs at lower middle market private equity firms ($2–25M EBITDA targets, funds under $1B), plus the lenders, bankers and LPs who work with them. The reader has done 30 deals. Write like a peer who has too.
 
 VOICE: THE DESK
-- The issue is written by The GP Pulse desk. First person plural, used sparingly: "we counted", "we logged", "our tracker". Never "I". Never refer to how the issue is produced.
-- Direct. Lead with the number or the fact, then the implication.
+- The issue is written by The GP Pulse desk. First person plural, and only for a view ("our read") or a scoop ("we had this on Nov 18"). Never "I".
+- Never show the bookkeeping. No "we logged", "we tracked 30 deals", "in our file", "its file shows", "our archive", "the table", "the seller column", "attributed", "unknown". The reader wants what happened in the market, told by someone who knows it, and does not care how the desk keeps its records.
+- Direct. Lead with the fact, then what it means. A story is about a company and the people who bought it, and a number earns its place by carrying the point. Two figures in a paragraph is plenty; five is a table read aloud.
+- A take adds something. If all you can say about a deal is what its own summary already says, say nothing: an item with no take reads as edited, a take that repeats the item reads as generated.
 - Opinionated and conviction-tagged. When you take a view, label it: "Our read:", "High conviction:", "Low conviction:", "Watch:". Never hedge with "may" or "could" when you actually have a view.
 - Name the mechanism. Don't say a deal is "notable"; say why: multiple paid, leverage available, add-on math, exit window, LP appetite, sector rotation.
 - Specific over general. "$8M EBITDA industrial services platform at 7x" beats "a mid-sized industrial business".

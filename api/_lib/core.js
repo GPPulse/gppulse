@@ -14,7 +14,6 @@ export const SITE = {
   tagline: "The lower middle market, every weekday morning.",
   description:
     "A free weekday briefing for lower middle market private equity: the deals that never got a press release, announced deals with only the figures that were disclosed, sub-$1B funds in market, promotions and people moves. Written by a GP.",
-  editor: { name: "Carl Schlotman", title: "Partner, Eaglehead Capital Management" },
   image: "https://thegppulse.com/og.png",
   // Add the X, LinkedIn and Instagram profile addresses here once they exist; they go into the
   // organization's structured data so search engines tie the accounts to the site.
@@ -59,6 +58,10 @@ export function sponsorKey(name) {
     .replace(/\b(llc|l\.?p\.?|inc|the|partners|capital|equity|group|management|private|investments?|holdings|advisors|company|co)\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ").trim() || name.toLowerCase().trim();
 }
+/** The address of a firm's own page: its name as printed, lower-cased, hyphenated. Mirror of src/lib/league.ts. */
+export const sponsorSlug = (name) => String(name ?? "").toLowerCase().replace(/&/g, " and ").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+/** A sponsor field that is a firm's name, not a phrase the extractor left behind ("X's sponsor Y"). */
+export const isFirmName = (name) => { const n = String(name ?? "").trim(); return n.length >= 2 && n.length <= 60 && !/['’]s?\s|\bsponsor\b|\bbacked\b|\bportfolio\b/i.test(n); };
 const companyKey = (name) =>
   String(name ?? "").toLowerCase().replace(/&/g, " and ").replace(/\b(llc|l\.?p\.?|inc|corp|corporation|the|holdings|company|co|group)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -177,7 +180,6 @@ export const ORG = {
   url: SITE.url,
   logo: { "@type": "ImageObject", url: SITE.image },
   description: SITE.description,
-  founder: { "@type": "Person", "@id": `${SITE.url}/about#editor`, name: SITE.editor.name, jobTitle: SITE.editor.title },
   ...(SITE.sameAs.length ? { sameAs: SITE.sameAs } : {}),
 };
 
@@ -209,7 +211,7 @@ export function document_(shell, page) {
     `<meta property="og:locale" content="en_US">`,
     page.published ? `<meta property="article:published_time" content="${esc(page.published)}">` : "",
     page.modified ? `<meta property="article:modified_time" content="${esc(page.modified)}">` : "",
-    page.type === "article" ? `<meta property="article:author" content="${esc(SITE.editor.name)}">` : "",
+    page.type === "article" ? `<meta property="article:author" content="${esc(SITE.name)}">` : "",
     `<meta name="twitter:card" content="summary_large_image">`,
     `<meta name="twitter:title" content="${esc(page.ogTitle ?? page.title)}">`,
     `<meta name="twitter:description" content="${esc(page.description)}">`,

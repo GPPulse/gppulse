@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFridayIssue, issueDateLabel, issueDay } from "../../supabase/functions/_shared/issue-day";
+import { inSendWindow, isFridayIssue, issueDateLabel, issueDay } from "../../supabase/functions/_shared/issue-day";
 
 const day = (s: string) => issueDay(new Date(s)).toISOString().slice(0, 10);
 
@@ -24,5 +24,20 @@ describe("issueDay", () => {
   it("uses New York time, in summer and across the UTC date line", () => {
     expect(day("2026-07-09T21:50:00Z")).toBe("2026-07-10");
     expect(day("2026-11-20T02:00:00Z")).toBe("2026-11-20");
+  });
+});
+
+describe("inSendWindow", () => {
+  it("is open for the morning send and its fallbacks", () => {
+    expect(inSendWindow(new Date("2026-12-10T10:50:00Z"))).toBe(true); // 4:50am CST
+    expect(inSendWindow(new Date("2026-12-10T11:55:00Z"))).toBe(true); // 5:55am CST
+    expect(inSendWindow(new Date("2026-12-10T13:00:00Z"))).toBe(true); // 7:00am CST
+    expect(inSendWindow(new Date("2026-07-09T09:50:00Z"))).toBe(true); // 4:50am CDT
+  });
+  it("is shut when the morning cron fires in the evening", () => {
+    expect(inSendWindow(new Date("2026-12-10T01:08:54Z"))).toBe(false); // 7:08pm CST, the Dec 9 run
+    expect(inSendWindow(new Date("2026-12-08T22:06:00Z"))).toBe(false); // 4:06pm CST, the Dec 8 run
+    expect(inSendWindow(new Date("2026-12-10T17:00:00Z"))).toBe(false); // 11am CST
+    expect(inSendWindow(new Date("2026-12-10T08:30:00Z"))).toBe(false); // 2:30am CST
   });
 });

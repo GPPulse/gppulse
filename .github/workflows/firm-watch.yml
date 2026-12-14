@@ -5,7 +5,7 @@
 name: Firm watch
 on:
   schedule:
-    - cron: "17 20 * * *"   # daily crawl, ~90 min before the nightly draft build (21:50 UTC)
+    - cron: "47 19 * * *"   # daily crawl, 2 hours before the nightly draft build (21:50 UTC)
     - cron: "43 6 * * 0"    # Sunday: look for sources at firms that had none, and new firms
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: firm-watch

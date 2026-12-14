@@ -7,6 +7,7 @@ import { ArrowRight, Loader2, Check, Copy } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { ROLE_OPTIONS, SITE } from "@/lib/site";
 import { cn } from "@/lib/utils";
+import { currentCampaign, sourceWithCampaign } from "@/lib/attribution";
 
 interface Props {
   source?: string;
@@ -33,7 +34,7 @@ export const SubscribeForm = ({ source = "web", compact }: Props) => {
     setIsLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke("manage-subscribers", {
-        body: { action: "add", email: clean, referral_code: refCode || undefined, source },
+        body: { action: "add", email: clean, referral_code: refCode || undefined, source: sourceWithCampaign(source, currentCampaign()) },
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);

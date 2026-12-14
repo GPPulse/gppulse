@@ -20,7 +20,7 @@ on:
         description: "Rebuild even if a draft exists today (true/false)"
         default: "false"
       step:
-        description: "Run a single step instead (e.g. send-test, reprocess-form-d, scrape-rss, discover-sources)"
+        description: "Run a single step instead (e.g. send-test, reprocess-form-d, scrape-rss, discover-sources, desk-report, desk-write, desk-edit, desk-headline)"
         default: ""
       test_email:
         description: "For step=send-test: where to send the latest issue"
@@ -36,6 +36,7 @@ jobs:
       FN: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/daily-newsletter-pipeline
       SECRET: ${{ secrets.PIPELINE_SECRET }}
       ANON: ${{ secrets.SUPABASE_ANON_KEY }}
+      LATE_OK: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Decide mode
         id: mode
@@ -58,6 +59,9 @@ jobs:
           # usage: ./step.sh <step> [extra-json-fields]
           set -o pipefail
           extra="${2:-}"
+          # A run a person starts may send at any hour. A scheduled run may not: GitHub has fired
+          # the morning send cron in the evening, and the function holds a draft outside the morning.
+          [ "$LATE_OK" = "true" ] && extra="\"late_ok\":true${extra:+,$extra}"
           body="{\"mode\":\"step\",\"step\":\"$1\",\"run_id\":\"$RUN_ID\",\"run_mode\":\"$RUN_MODE\"${extra:+,$extra}}"
           code=$(curl -sS -o out.json -w '%{http_code}' --max-time 300 -X POST "$FN" \
             -H "Content-Type: application/json" -H "x-pipeline-secret: $SECRET" -H "Authorization: Bearer $ANON" -d "$body")
@@ -115,10 +119,17 @@ jobs:
           # The weekly index goes first: Friday's week-in-review issue reads this week's narrative from it.
           ./step.sh generate-gp-index || true
           ./step.sh generate-newsletter "\"force\":${{ github.event.inputs.force || 'false' }}"
+          # Note now whether this run built a new draft; the desk steps below overwrite out.json.
+          new_draft=false
+          if jq -r '.step.message // ""' out.json | grep -q 'drafted' && ! jq -r '.step.message // ""' out.json | grep -q '"skipped":true'; then new_draft=true; fi
+          # The writers' desk: report out the best deals, rewrite the Lede and takes from that reporting,
+          # cut what repeats, pick the subject line. Each stage is optional. If one fails the draft
+          # as it stood still goes out, so none of them may fail the run.
+          for stage in desk-report desk-write desk-edit desk-headline; do ./step.sh "$stage" || echo "::warning::$stage did not finish; the draft stands as it was"; done
           # Editor's preview: when this run built a new draft (not "already exists"), email it to the
-          # editor address now, so the draft is in the inbox the night before it sends. send-test
-          # with no address goes to the editor (CONFIG.replyTo). Never blocks the build.
-          if jq -r '.step.message // ""' out.json | grep -q 'drafted' && ! jq -r '.step.message // ""' out.json | grep -q '"skipped":true'; then
+          # editor address after the desk has worked on it, so the draft is in the inbox the night before
+          # it sends. send-test with no address goes to the editor (CONFIG.replyTo). Never blocks the build.
+          if [ "$new_draft" = "true" ]; then
             ./step.sh send-test || echo "draft preview email failed; the draft itself is fine"
           else
             echo "no new draft this run, so no preview email"

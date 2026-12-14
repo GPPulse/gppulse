@@ -3,6 +3,9 @@ import { splitSponsors, sponsorKey } from "../../supabase/functions/_shared/spon
 
 export { splitSponsors, sponsorKey };
 
+/** The address of a firm's own page. Mirror of sponsorSlug in api/_lib/core.js; a test holds the two together. */
+export const sponsorSlug = (name: string): string => (name ?? "").toLowerCase().replace(/&/g, " and ").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+
 export type LeagueDeal = DealRow & { id: string; announced_on: string | null };
 
 export interface SponsorLine {

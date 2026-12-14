@@ -8,9 +8,8 @@ export const Editor = () => {
       <div className="container max-w-5xl mx-auto px-4">
         <div className="grid lg:grid-cols-2 gap-12 lg:gap-16">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.16em] font-bold mb-3">The editor</p>
-            <h2 className="text-3xl md:text-4xl font-extrabold tracking-tight leading-tight mb-5">{SITE.editor.name}</h2>
-            <p className="font-mono text-xs uppercase tracking-wider text-muted-foreground mb-4">{SITE.editor.title}</p>
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] font-bold mb-3">Who writes it</p>
+            <h2 className="text-3xl md:text-4xl font-extrabold tracking-tight leading-tight mb-5">Unsigned, on purpose.</h2>
             <p className="font-serif text-[17px] leading-relaxed text-foreground/85">{SITE.editor.bio}</p>
             <div className="mt-8 border-2 border-foreground p-5 bg-secondary">
               <p className="font-mono text-[11px] uppercase tracking-wider font-bold mb-2">How an issue gets made</p>

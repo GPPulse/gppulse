@@ -38,6 +38,10 @@
       "destination": "/api/llms?full=1"
     },
     {
+      "source": "/go/:id",
+      "destination": "/api/go?id=:id"
+    },
+    {
       "source": "/(admin|preferences|unsubscribe|vote)(/.*)?",
       "destination": "/shell.html"
     },

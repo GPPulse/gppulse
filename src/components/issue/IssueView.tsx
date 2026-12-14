@@ -1,4 +1,5 @@
 import {
+  briefParts,
   Article,
   DEAL_TYPE_LABEL,
   DealRow,
@@ -9,6 +10,7 @@ import {
   FundRow,
   MarketQuote,
   NewsletterContentV2,
+  PartnerUnit,
   RadarItem,
   Scoreboard,
 } from "@/lib/newsletter-content";
@@ -23,6 +25,8 @@ interface IssueViewProps {
   date: Date;
   className?: string;
   compact?: boolean;
+  /** The issue's id, so partner clicks from the archive page are counted against it. */
+  issueId?: string;
 }
 
 const Label = ({ children, sub }: { children: React.ReactNode; sub?: string }) => (
@@ -156,11 +160,15 @@ function Headlines({ items, title = "The headlines", takeLabel = "Why it matters
 function Deals({ deals, weekly }: { deals: DealRow[]; weekly?: boolean }) {
   if (!deals?.length) return null;
   const verb = (t: DealRow["deal_type"]) => (t === "exit" ? "exits" : t === "add-on" ? "adds on" : t === "recap" ? "recaps" : t === "growth" ? "invests in" : "acquires");
+  // The edit desk marks deals with nothing more to say as briefs: one line each, under the full items.
+  const full = deals.filter((d) => d.tier !== "brief");
+  const briefs = deals.filter((d) => d.tier === "brief");
+  const multiples = deals.filter((d) => d.ev_ebitda_multiple).length;
   return (
     <section className="px-6 md:px-8">
-      <Label sub={weekly ? `${deals.length} tracked · ${deals.filter((d) => d.ev_ebitda_multiple).length} with disclosed multiples` : "announced today, with our file on each"}>{weekly ? "This week's deals" : "Deal tracker"}</Label>
+      <Label sub={weekly ? `${deals.length} tracked${multiples ? ` · ${multiples} with disclosed multiples` : ""}` : briefs.length ? `${deals.length} announced today` : "announced today, with our file on each"}>{weekly ? "This week's deals" : "Deal tracker"}</Label>
       <div className="divide-y divide-border/40">
-        {deals.map((d, i) => {
+        {full.map((d, i) => {
           const facts = [
             d.sector,
             d.enterprise_value_millions ? `EV ${fmtMillions(d.enterprise_value_millions)}` : null,
@@ -172,7 +180,7 @@ function Deals({ deals, weekly }: { deals: DealRow[]; weekly?: boolean }) {
           const parties = [d.advisors ? `Advisors: ${d.advisors}` : "", d.lender ? `Debt: ${d.lender}` : ""].filter(Boolean).join("  ·  ");
           return (
             <div key={d.id ?? i} className="py-3.5 first:pt-0">
-              <div className="mb-1.5"><Chip dark={d.featured}>{DEAL_TYPE_LABEL[d.deal_type] ?? "Deal"}</Chip>{d.featured && <Chip dark>Deal of the day</Chip>}{d.first_seen && <Chip dark>First here {new Date(`${d.first_seen}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</Chip>}</div>
+              <div className="mb-1.5"><Chip dark={d.featured}>{DEAL_TYPE_LABEL[d.deal_type] ?? "Deal"}</Chip>{d.featured && <Chip dark>{weekly ? "Deal of the week" : "Deal of the day"}</Chip>}{d.first_seen && <Chip dark>First here {new Date(`${d.first_seen}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</Chip>}</div>
               <p className="text-[15px] leading-snug"><strong>{d.sponsor}</strong> {verb(d.deal_type)} <Ext href={d.source_url}>{d.target}</Ext>{d.platform && d.deal_type === "add-on" && <span className="text-muted-foreground"> via {d.platform}</span>}</p>
               <p className="font-mono text-[11px] text-muted-foreground mt-1">{facts.join("  ·  ")}</p>
               {d.summary && <p className="text-sm text-foreground/80 leading-relaxed mt-1">{d.summary}</p>}
@@ -183,6 +191,19 @@ function Deals({ deals, weekly }: { deals: DealRow[]; weekly?: boolean }) {
           );
         })}
       </div>
+      {briefs.length > 0 && (
+        <div className={full.length ? "mt-5 pt-4 border-t border-border/40" : ""}>
+          <p className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground font-bold">In brief</p>
+          <ul className="mt-1 space-y-2">
+            {briefs.map((d, i) => (
+              <li key={d.id ?? `brief-${i}`} className="text-sm text-foreground/80 leading-relaxed">
+                {d.sector && <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground mr-1.5">{d.sector}</span>}
+                {(([name, rest]) => <>{name && <strong className="text-foreground">{name}</strong>}{rest}</>)(briefParts(d))}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }
@@ -255,7 +276,38 @@ function Items({ title, sub, items, boxed }: { title: string; sub?: string; item
   );
 }
 
-export function IssueView({ content: c, issueNumber, date, className, compact }: IssueViewProps) {
+// Paid placements, shown on the archive page as they ran in the email. Links go through /go so
+// the click is counted (as a web click).
+const go = (u: PartnerUnit, issueId?: string) => `/go/${u.id}?${issueId ? `n=${issueId}&` : ""}s=web`;
+
+function Partner({ units, placement, issueId }: { units?: PartnerUnit[]; placement: "presenting" | "mid"; issueId?: string }) {
+  const u = (units ?? []).find((x) => x.placement === placement);
+  if (!u) return null;
+  return (
+    <aside className="mx-6 md:mx-8 bg-secondary px-5 py-4" aria-label="Paid placement">
+      <p className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground mb-2">{placement === "presenting" ? "Presented by" : "A word from our partner"} {u.advertiser}</p>
+      {u.logo_url && <img src={u.logo_url} alt={u.advertiser} className="h-7 w-auto mb-2" loading="lazy" />}
+      {u.headline && <p className="font-bold text-[17px] leading-snug">{u.headline}</p>}
+      <p className="text-sm leading-relaxed text-foreground/80 mt-1">{u.body}</p>
+      <a href={go(u, issueId)} target="_blank" rel="sponsored noopener" className="inline-block mt-3 bg-foreground text-background text-xs font-bold px-3 py-2 rounded-md">{u.cta_text || "Learn more"} →</a>
+    </aside>
+  );
+}
+
+function Classifieds({ units, issueId }: { units?: PartnerUnit[]; issueId?: string }) {
+  const list = (units ?? []).filter((x) => x.placement === "classified");
+  if (!list.length) return null;
+  return (
+    <section className="px-6 md:px-8" aria-label="Paid classifieds">
+      <Label sub="paid">Classifieds</Label>
+      {list.map((u) => (
+        <p key={u.id} className="text-sm leading-relaxed mt-1.5"><a href={go(u, issueId)} target="_blank" rel="sponsored noopener" className="font-bold underline">{u.headline || u.advertiser}</a>: {u.body}</p>
+      ))}
+    </section>
+  );
+}
+
+export function IssueView({ content: c, issueNumber, date, className, compact, issueId }: IssueViewProps) {
   const dateStr = date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   return (
     <article className={cn("border-2 border-foreground bg-background shadow-md", className)}>
@@ -282,8 +334,10 @@ export function IssueView({ content: c, issueNumber, date, className, compact }:
             </div>
           </section>
         )}
+        <Partner units={c.partners} placement="presenting" issueId={issueId} />
         <BelowRadar items={c.below_radar} />
         <Deals deals={c.deal_tracker} weekly={c.edition === "weekly"} />
+        <Partner units={c.partners} placement="mid" issueId={issueId} />
         <Items title="On the market" sub="processes we're hearing about" items={c.on_the_market} boxed />
         <ScoreboardView sb={c.scoreboard} weekly={c.edition === "weekly"} />
         <Funds funds={c.fund_tracker} weekly={c.edition === "weekly"} />
@@ -316,6 +370,7 @@ export function IssueView({ content: c, issueNumber, date, className, compact }:
           </section>
         )}
         <Items title="Jobs" sub="open seats in the LMM" items={c.jobs} />
+        <Classifieds units={c.partners} issueId={issueId} />
 
         {c.closing_line && (
           <section className="px-6 md:px-8">
