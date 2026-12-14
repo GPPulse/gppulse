@@ -16,7 +16,7 @@ const ISSUE = {
   sent_at: "2026-11-24T10:51:00Z", updated_at: "2026-11-24T10:51:00Z",
   content: {
     version: 2, edition: "daily",
-    editors_note: { headline: "Falfurrias doubled up, and did it quietly", byline: "Carl Schlotman", paragraphs: ["Falfurrias Capital Partners took a majority stake in Freeman & Forrest.", "Second paragraph."] },
+    editors_note: { headline: "Falfurrias doubled up, and did it quietly", byline: "Jordan Reyes", paragraphs: ["Falfurrias Capital Partners took a majority stake in Freeman & Forrest.", "Second paragraph."] },
     market_data: [{ name: "S&P 500", unit: "index", price: 7237.17, change: 326.78, changePercent: 4.73 }, { name: "SOFR", unit: "percent", price: 3.92, change: 0.01, changePercent: 0 }],
     by_the_numbers: [{ value: "11 of 135", label: "deals with no press release", context: "Share of 30-day tracker." }],
     below_radar: [{ headline: "NLign is now on The Brydon Group's portfolio page", body: "We found no press release.", found_via: "Portfolio page", source: "The Brydon Group", source_url: "https://www.brydon.com/portfolio", confirmed: false }],
@@ -87,7 +87,7 @@ describe("page HTML for search engines and AI assistants", () => {
     const article = jsonld(html).find((x) => x["@type"] === "NewsArticle");
     expect(article.datePublished).toBe("2026-11-24T10:51:00Z");
     expect(article.author[0].name).toBe("The GP Pulse");
-    expect(html).not.toContain("By Carl Schlotman");
+    expect(html).not.toContain("By Jordan Reyes");
     expect(html).not.toContain("By the numbers");
     expect(html).toContain('<meta property="og:type" content="article">');
     expect(html).toContain('<meta property="og:title" content="Falfurrias\'s second deal &amp; a &quot;quiet&quot; one &lt;b&gt;">');

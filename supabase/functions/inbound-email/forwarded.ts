@@ -1,5 +1,5 @@
 // Finds the original sender inside a forwarded email, so a firm newsletter forwarded from
-// Carl's inbox is credited to the firm that sent it rather than to Carl.
+// an editor's inbox is credited to the firm that sent it rather than to the editor.
 // Handles the forward headers written by Gmail, Outlook (desktop, web and "[mailto:]" style)
 // and Apple Mail. Works on plain text; callers pass the HTML stripped to text when there is
 // no text part.

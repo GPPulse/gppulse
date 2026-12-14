@@ -6,11 +6,11 @@
 import { CONFIG } from "./config.ts";
 
 let cached: string | null = null;
+let admin: string | null | undefined;
 
-export async function editorInbox(): Promise<string> {
-  if (cached) return cached;
-  const set = (Deno.env.get("EDITOR_INBOX") ?? "").trim();
-  if (set) return (cached = set);
+/** The address the admin signs in to the Editor's Desk with, or null when it cannot be read. */
+export async function adminAddress(): Promise<string | null> {
+  if (admin !== undefined) return admin;
   const url = Deno.env.get("SUPABASE_URL") ?? "";
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   try {
@@ -20,10 +20,20 @@ export async function editorInbox(): Promise<string> {
     if (id) {
       const u = await fetch(`${url}/auth/v1/admin/users/${id}`, { headers });
       const email = u.ok ? String(((await u.json()) as { email?: string }).email ?? "").trim() : "";
-      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return (cached = email);
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return (admin = email);
     }
   } catch (e) {
-    console.error("editorInbox lookup failed", e);
+    console.error("admin address lookup failed", e);
+    return null; // not cached, so the next call tries again
   }
+  return (admin = null);
+}
+
+export async function editorInbox(): Promise<string> {
+  if (cached) return cached;
+  const set = (Deno.env.get("EDITOR_INBOX") ?? "").trim();
+  if (set) return (cached = set);
+  const a = await adminAddress();
+  if (a) return (cached = a);
   return CONFIG.replyTo;
 }
