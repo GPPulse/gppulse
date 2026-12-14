@@ -310,7 +310,7 @@ async function tracker(build) {
   const all = cleanDeals(rows);
   return build(all, proofCounts(all));
 }
-const hub = () => tracker((all, proof) => hubPage(all, centralToday(), proof, TITLES["/deals/roundups"])).then((r) => (r?.soft ? hubPage([], centralToday(), null, TITLES["/deals/roundups"]) : r));
+const hub = () => tracker((all, proof) => hubPage(all, centralToday(), proof, TITLES["/deals/roundups"]));
 
 async function deal(slug) {
   const id = dealIdFromSlug(slug);
@@ -420,8 +420,10 @@ export const PUBLIC_PATHS = Object.keys(ROUTES);
 export async function render(path) {
   const p = path === "/" ? "/" : path.replace(/\/+$/, "");
   let page = null, soft = false;
-  if (ROUTES[p]) page = await ROUTES[p]();
-  else {
+  if (ROUTES[p]) {
+    const r = await ROUTES[p]();
+    if (r?.soft) soft = true; else page = r;
+  } else {
     const m = /^\/archive\/([^/]+)$/.exec(p);
     if (m) {
       let slug = m[1];

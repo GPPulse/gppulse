@@ -97,7 +97,12 @@ const byDay = (a, b) => (dealDay(b) ?? "").localeCompare(dealDay(a) ?? "");
  * d: a row out of cleanDeals. ctx: { issues: sent issues that printed it, others: the sponsor's
  * other deals, proof: tracker counts for the signup box }.
  */
-export function dealPage(d, ctx = {}) {
+// Stored notes sometimes say where a deal turned up. A deal page never does: such a note is left off.
+const HOW = /tombstone|portfolio page|press release|our (file|archive)|found (on|via|it)|firm's (web)?site/i;
+const discreet = (t) => (t && !HOW.test(t) ? t : null);
+
+export function dealPage(row, ctx = {}) {
+  const d = { ...row, editor_take: discreet(row.editor_take), summary: row.summary && /tombstone|portfolio page/i.test(row.summary) ? null : row.summary };
   const path = dealPath(d);
   if (!path) return null;
   const head = dealHeadline(d);

@@ -83,6 +83,9 @@ describe("a page per deal", () => {
     expect(quiet).toContain("<dt>Reported by</dt><dd>The GP Pulse</dd>");
     expect(quiet).not.toContain("quiet.example");
     expect(quiet).not.toMatch(/portfolio page|tombstone|found on/i);
+    const noted = html(dealPage({ ...DEALS[0], editor_take: "Scarborough is named on 15 banker tombstones in our archive." }, {}));
+    expect(noted).not.toMatch(/tombstone|Our read/);
+    expect(html(dealPage(DEALS[0], {}))).toContain("<em>Our read:</em> A founder sale after 48 years.");
   });
   it("says so when the date is not known, and is not indexed without a summary", () => {
     expect(html(dealPage(DEALS[1], {}))).toContain("<dt>Announced</dt><dd>Date not stated</dd>");
@@ -267,6 +270,17 @@ describe("routes", () => {
       expect(home).toContain('href="/deals/etl-fund-scarborough-company-inc-aaaaaaa1"');
       expect(document_(SHELL, (await render("/archive/2026-12-14-29")).page)).toContain("Forward this.");
     } finally { vi.useRealTimers(); }
+  });
+  it("with the database unreachable, tracker pages say they are loading and are not indexed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("down"); }));
+    for (const p of ["/sample", "/deals/roundups", "/deals/week/2026-12-07", "/deals/sector/industrials", "/deals/x-aaaaaaa1"]) {
+      const { status, page } = await render(p);
+      expect(status, p).toBe(200);
+      expect(page.robots, p).toContain("noindex");
+      const out = document_(SHELL, page);
+      expect(out, p).not.toMatch(/<main>undefined|comundefined|<title><\/title>/);
+      expect(out, p).toContain("<title>The GP Pulse</title>");
+    }
   });
   it("vercel.json sends the feeds and sitemap parts to their functions before the catch-all", () => {
     const v = JSON.parse(readFileSync("vercel.json", "utf8"));
