@@ -61,7 +61,7 @@ async function sendWelcome(sub: { id: string; email: string; first_name: string 
       body: JSON.stringify({
         from: c.from, to: [sub.email], reply_to: c.replyTo,
         subject: "Welcome to The GP Pulse (and what to expect tomorrow morning)", html,
-        headers: { "List-Unsubscribe": `<${c.siteUrl}/unsubscribe?token=${sub.unsubscribe_token ?? ""}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+        headers: { "List-Unsubscribe": `<${c.siteUrl}/unsubscribe?token=${sub.unsubscribe_token ?? ""}>, <mailto:${c.replyTo}?subject=unsubscribe>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
         tags: [{ name: "kind", value: "welcome" }],
       }),
     });
