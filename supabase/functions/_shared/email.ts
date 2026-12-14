@@ -1,28 +1,25 @@
-// Email rendering for The GP Pulse. Table-based, inline-styled, 600px, tested against
-// Gmail / Outlook / Apple Mail constraints (no flex, no grid, no web fonts required).
+// Email rendering for The GP Pulse. Table-based, inline-styled, 600px, built for Gmail,
+// Outlook and Apple Mail on a phone first: no flex, no grid, no web fonts, no images of its own.
 //
-// Visual format matches the original Lovable build of The GP Pulse: a 600px card with a
-// 2px ink border, "Issue #N" masthead, grey index strip, pill section badges (solid /
-// grey / outline), full-width 2px rules between sections, bold headlines over grey
-// summaries with "Read more →", and a light centered footer.
+// The issue reads top to bottom as: masthead, a compact index strip, a three-line rundown,
+// the Lede, then the deals as a ledger (platforms, add-ons, exits), funds, people and the rest.
+// A section with nothing in it is not printed. What goes on each line is worked out in
+// layout.ts, which the web issue page shares, so the archive shows what the inbox got.
+//
+// Client notes: Outlook on Windows ignores padding on <div> and <p>, so spacing is on <td> or
+// is a margin; colors are inline for Gmail, and the classes (k, b, m, l, s, pg, card) exist
+// only so the dark-mode block at the bottom of the <style> can repaint them in Apple Mail.
 
 import {
-  briefParts,
   Article,
-  DealRow,
-  DEAL_TYPE_LABEL,
   EditorItem,
-  fmtMillions,
-  fmtMultiple,
-  FUND_STATUS_LABEL,
   FundRow,
   MarketQuote,
   NewsletterContentV2,
-  PartnerUnit,
   RadarItem,
   Scoreboard,
-  Stat,
 } from "./content.ts";
+import { dealGroups, fundLedger, LedgerEntry, LedgerGroup, peopleByFirm, publisher, quoteCells, rundown } from "./layout.ts";
 import { partnerLink } from "./partners.ts";
 import { mailLink } from "./links.ts";
 
@@ -34,27 +31,20 @@ export const escapeHtml = (s: string | null | undefined): string =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
-// Lovable palette (Tailwind gray scale)
 const INK = "#111827";
 const BODY = "#374151";
 const MUTED = "#6b7280";
-const FAINT = "#9ca3af";
 const LINE = "#e5e7eb";
 const SOFT = "#f9fafb";
-const CHIP = "#f3f4f6";
 const PAGE = "#f4f4f4";
-const UP = "#16a34a";
-const DOWN = "#dc2626";
+const UP = "#15803d";
+const DOWN = "#b91c1c";
 
-const SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
-const SERIF = "Georgia, 'Times New Roman', Times, serif";
+// System stacks only: every name here is installed on the platform that asks for it, and the
+// last resort of each (Arial, Times New Roman) keeps the same proportions.
+const SANS = "-apple-system,'Segoe UI',Roboto,Arial,sans-serif";
+const SERIF = "Georgia,'Times New Roman',Times,serif";
 const MONO = "'Courier New', Courier, monospace";
-
-// Every block after the masthead/ticker opens with this marker. The first one in the
-// issue is dropped (the ticker or masthead already draws a rule), the rest become a
-// full-width 2px rule — so sections are separated exactly like the Lovable card.
-const RULE_MARK = "__GPP_RULE__";
-const RULE_CSS = `border-top:2px solid ${INK};`;
 
 export interface IssueEmailOptions {
   siteUrl: string;
@@ -76,351 +66,210 @@ export interface IssueEmailOptions {
   newsletterId?: string | null;
   /** The editor's own draft (test send). Shows where each item came from and which are unconfirmed. Never set for subscribers. */
   editorView?: boolean;
+  /** A desk mailbox for tips, printed in the closing block when set. Without it the block points to the tip form. */
+  tipEmail?: string | null;
 }
+
+// Gmail clips a message at about 102,000 characters, which hides the footer and the unsubscribe
+// link. An issue that would pass LIMIT is rendered again one step tighter until it fits:
+// 1 drops fallback summaries, fund strategy lines and Friday's full scoreboard; 2 keeps a take
+// only on the lead deal; 3 prints the first LEDGER_CAP deals and points to the web for the rest.
+export const LIMIT = 90000;
+const LEDGER_CAP = 40;
+let tight = 0;
 
 // ---- small building blocks --------------------------------------------------
 
-type BadgeVariant = "default" | "secondary" | "outline";
-
-const badge = (text: string, variant: BadgeVariant = "default") => {
-  const base = `display:inline-block;padding:4px 12px;font-family:${SANS};font-size:12px;font-weight:600;line-height:1.4;border-radius:6px;`;
-  const v: Record<BadgeVariant, string> = {
-    default: `background-color:${INK};color:#ffffff;border:1px solid ${INK};`,
-    secondary: `background-color:${CHIP};color:${INK};border:1px solid ${CHIP};`,
-    outline: `background-color:#ffffff;color:${INK};border:1px solid ${INK};`,
-  };
-  return `<span style="${base}${v[variant]}">${escapeHtml(text)}</span>`;
-};
-
-const sectionLabel = (text: string, sub?: string, variant: BadgeVariant = "default") => `
-  <tr><td style="${RULE_MARK}padding:24px 24px 0 24px;">
-    ${badge(text, variant)}
-    ${sub ? `<span style="font-family:${SANS};font-size:12px;color:${MUTED};margin-left:8px;">${escapeHtml(sub)}</span>` : ""}
-  </td></tr>`;
-
-const body = (inner: string, pad = "16px 24px 24px 24px") =>
-  `<tr><td style="padding:${pad};">${inner}</td></tr>`;
+const e = escapeHtml;
+const DOT = ` <span class="m" style="color:${MUTED};">&middot;</span> `;
 
 // Outside links go through mailLink: no redirectors, no shorteners, https only.
 const link = (raw: string | null | undefined, text: string, bold = true, href = mailLink(raw)) =>
   href
-    ? `<a href="${escapeHtml(href)}" style="color:${INK};text-decoration:none;${bold ? "font-weight:700;" : ""}">${escapeHtml(text)}</a>`
-    : `<span style="color:${INK};${bold ? "font-weight:700;" : ""}">${escapeHtml(text)}</span>`;
+    ? `<a href="${e(href)}" class="k" style="color:${INK};text-decoration:underline;${bold ? "font-weight:700;" : ""}">${e(text)}</a>`
+    : `<span class="k" style="color:${INK};${bold ? "font-weight:700;" : ""}">${e(text)}</span>`;
 
-const readMore = (raw: string | null | undefined, href = mailLink(raw)) =>
-  href ? ` <a href="${escapeHtml(href)}" style="color:${INK};text-decoration:none;font-weight:500;margin-left:4px;white-space:nowrap;">Read more &rarr;</a>` : "";
+const label = (text: string, size = 11, color = INK, cls = "k") =>
+  `<span class="${cls}" style="font-size:${size}px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:${color};">${e(text)}</span>`;
 
-const chip = (text: string, dark = false) =>
-  `<span style="display:inline-block;font-family:${SANS};font-size:11px;font-weight:600;padding:2px 8px;margin-right:6px;border-radius:4px;border:1px solid ${INK};${dark ? `background-color:${INK};color:#fff;` : `background-color:#fff;color:${INK};`}">${escapeHtml(text)}</span>`;
+/** A section: a 2px rule, a small-caps label with an optional note beside it, then the body. */
+const section = (name: string, sub: string | undefined, inner: string) => `
+<tr><td style="padding:24px 20px 0 20px;font-family:${SANS};">
+<table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr><td class="rk" style="border-top:2px solid ${INK};padding:8px 0 10px 0;font-family:${SANS};">${label(name)}${sub ? `<span class="m" style="font-size:12px;color:${MUTED};">&nbsp;&nbsp;${e(sub)}</span>` : ""}</td></tr></table>
+${inner}
+</td></tr>`;
 
-const meta = (text: string) =>
-  `<div style="font-family:${MONO};font-size:11px;color:${MUTED};margin-top:4px;">${escapeHtml(text)}</div>`;
+/** Rows of a ledger: one <tr> per item with a hairline under it. */
+const rows = (items: string[]) =>
+  items.length ? `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${items.map((h, i) => `<tr><td class="l" style="padding:${i ? 9 : 0}px 0 9px 0;border-bottom:1px solid ${LINE};font-family:${SANS};">${h}</td></tr>`).join("")}</table>` : "";
 
-const summary = (text: string | null | undefined, href?: string | null) =>
-  text ? `<p style="font-family:${SANS};font-size:13px;line-height:1.6;color:${MUTED};margin:4px 0 0 0;">${escapeHtml(text)}${readMore(href)}</p>` : "";
+const text = (t: string | null | undefined, size = 13, top = 3, color = BODY, cls = "b") =>
+  t ? `<div class="${cls}" style="margin-top:${top}px;font-size:${size}px;line-height:1.5;color:${color};">${e(t)}</div>` : "";
 
-const takeLine = (label: string, text: string) => `
-  <table cellpadding="0" cellspacing="0" role="presentation" style="margin-top:8px;"><tr>
-    <td style="border-left:3px solid ${INK};padding:2px 0 2px 12px;font-family:${SANS};font-size:13px;line-height:1.55;color:${BODY};">
-      <span style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;">${escapeHtml(label)}</span>
-      <span style="display:block;margin-top:2px;">${escapeHtml(text)}</span>
-    </td>
-  </tr></table>`;
+const take = (name: string, t: string | null | undefined) =>
+  t ? `<div class="b" style="margin-top:4px;font-size:13px;line-height:1.5;color:${BODY};"><b class="k" style="color:${INK};">${e(name)}:</b> ${e(t)}</div>` : "";
 
-// "The file": what our archive says about the parties. Small, mono label, factual.
-const fileBlock = (lines?: string[]) =>
+// The detail box. Runs under the lead deal and under scoops, nowhere else.
+const fileBox = (lines?: string[]) =>
   lines?.length
-    ? `<div style="margin-top:8px;background-color:${SOFT};border:1px solid ${LINE};padding:10px 12px;">
-        <span style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;">The file</span>
-        ${lines.map((l) => `<div style="font-family:${SANS};font-size:12px;line-height:1.5;color:${BODY};margin-top:2px;">&bull; ${escapeHtml(l)}</div>`).join("")}
-      </div>`
+    ? `<table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-top:8px;"><tr><td class="s l b" style="background-color:${SOFT};border:1px solid ${LINE};padding:8px 10px;font-family:${SANS};font-size:12px;line-height:1.55;color:${BODY};">${label("The file", 10, MUTED, "m")}${lines.map((l) => `<br>&bull; ${e(l)}`).join("")}</td></tr></table>`
     : "";
 
 // Draft-only line: where an item came from. Subscribers never get one.
 const draftNote = (show: boolean | undefined, parts: (string | null | undefined)[]) => {
-  const text = parts.filter(Boolean).join("  ·  ");
-  return show && text ? `<div style="font-family:${MONO};font-size:11px;color:${DOWN};margin-top:4px;">Draft only: ${escapeHtml(text)}</div>` : "";
+  const t = parts.filter(Boolean).join("  ·  ");
+  return show && t ? `<div style="font-size:11px;color:${DOWN};margin-top:4px;">Draft only: ${e(t)}</div>` : "";
 };
 
-const item = (inner: string, i: number) =>
-  `<table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-top:${i === 0 ? 0 : 16}px;"><tr><td valign="top">${inner}</td></tr></table>`;
+// ---- top of the issue --------------------------------------------------------
 
-const headline = (href: string | null | undefined, text: string) =>
-  `<div style="font-family:${SANS};font-size:14px;line-height:1.4;">${link(href, text)}</div>`;
-
-// ---- sections ----------------------------------------------------------------
-
-function belowRadar(items: RadarItem[] | undefined, editorView = false): string {
-  if (!items?.length) return "";
-  const rows = items
-    .map((r, i) => {
-      const take = (r as RadarItem & { take?: string }).take;
-      return item(`
-        <div style="border-left:3px solid ${INK};padding-left:12px;">
-          ${headline(null, r.headline)}
-          ${summary(r.body)}
-          ${take ? takeLine("Our read", take) : ""}
-          ${fileBlock(r.file)}
-          ${draftNote(editorView, [r.confirmed ? null : "UNCONFIRMED", r.found_via, r.source])}
-        </div>`, i);
-    })
-    .join("");
-  return sectionLabel("Below the Radar", "deals you won't read anywhere else", "default") + body(rows);
+function indexStrip(quotes: MarketQuote[]): string {
+  const cells = quoteCells(quotes);
+  if (!cells.length) return "";
+  const html = cells
+    .map((q) => `<span style="white-space:nowrap;"><span class="m" style="color:${MUTED};">${e(q.name)}</span> <b class="k" style="color:${INK};">${e(q.price)}</b> <span class="${q.flat ? "m" : q.up ? "up" : "dn"}" style="color:${q.flat ? MUTED : q.up ? UP : DOWN};">${e(q.delta)}</span></span>`)
+    .join(" &nbsp;&nbsp; ");
+  return `<tr><td class="s l" align="center" style="padding:8px 14px;border-top:1px solid ${LINE};background-color:${SOFT};font-family:${SANS};font-size:12px;line-height:1.75;">${html}</td></tr>`;
 }
 
-function scoreboard(sb: Scoreboard | null | undefined, weekly = false): string {
+function rundownBlock(c: NewsletterContentV2): string {
+  const lines = rundown(c);
+  if (!lines.length) return "";
+  return `<tr><td class="rk" style="padding:14px 20px 0 20px;border-top:2px solid ${INK};font-family:${SANS};">
+${label(c.edition === "weekly" ? "This week" : "The rundown")}
+${lines.map((l, i) => `<div class="k" style="margin-top:${i ? 4 : 6}px;font-size:14px;line-height:1.45;color:${INK};${i ? "" : "font-weight:700;"}">${e(l)}</div>`).join("")}
+</td></tr>`;
+}
+
+function lede(c: NewsletterContentV2, greeting: string): string {
+  const note = c.editors_note;
+  if (!note) return "";
+  const paras = (note.paragraphs ?? []).filter(Boolean)
+    .map((p) => `<p class="k" style="font-family:${SERIF};font-size:16px;line-height:1.6;color:${INK};margin:12px 0 0 0;">${e(p)}</p>`)
+    .join("");
+  return section("The Lede", undefined, `${greeting ? `<div class="m" style="font-size:13px;color:${MUTED};margin-bottom:6px;">${greeting}</div>` : ""}<h2 class="k" style="font-family:${SERIF};font-size:23px;line-height:1.25;font-weight:700;color:${INK};margin:0;">${e(note.headline)}</h2>${paras}`);
+}
+
+// ---- deals -------------------------------------------------------------------
+
+function scoops(items: RadarItem[] | undefined, editorView = false): string {
+  if (!items?.length) return "";
+  return section("Below the Radar", "deals you won't read anywhere else", rows(items.map((r) => {
+    const t = (r as RadarItem & { take?: string }).take;
+    return `<div class="k" style="font-size:15px;line-height:1.4;font-weight:700;color:${INK};">${e(r.headline)}</div>${text(r.body, 13.5)}${take("Our read", t)}${fileBox(r.file)}${draftNote(editorView, [r.confirmed ? null : "UNCONFIRMED", r.found_via, r.source])}`;
+  })));
+}
+
+/** One deal: the line (buyer, target, what it does), the data line under it, then a take if the desk wrote one. */
+function dealEntry(x: LedgerEntry, editorView = false): string {
+  const who = x.buyer ? `<b>${e(x.buyer)}</b>${x.via ? ` <span class="m" style="color:${MUTED};">via</span> ${e(x.via)}` : ""} ` : x.via ? `<b>${e(x.via)}</b> ` : "";
+  const data = [`<b class="k" style="color:${INK};">${e(x.type)}</b>`, ...x.data.map(e)].join(DOT);
+  return `<div class="k" style="font-size:15px;line-height:1.4;color:${INK};">${who}${e(x.verb)} ${link(x.deal.source_url, x.target)}${x.desc ? `<span class="b" style="color:${BODY};">, ${e(x.desc)}</span>` : ""}</div>
+<div class="m" style="margin-top:3px;font-size:12px;line-height:1.5;color:${MUTED};">${data}</div>${tight >= 1 ? "" : text(x.note)}${tight >= 2 && !x.lead ? "" : take("Our read", x.take)}${fileBox(x.file)}${draftNote(editorView, [x.deal.source])}`;
+}
+
+function dealGroup(g: LedgerGroup, editorView = false): string {
+  const items: string[] = [];
+  for (const b of g.blocks) {
+    if (b.kind === "sponsor") {
+      // Several add-ons by one sponsor: its name once, the add-ons under it.
+      const inner = b.entries.map((x, i) => `<tr><td class="l" style="padding:${i ? 8 : 6}px 0 0 12px;border-left:2px solid ${LINE};font-family:${SANS};">${dealEntry(x, editorView)}</td></tr>`).join("");
+      items.push(`<div class="k" style="font-size:15px;line-height:1.4;color:${INK};"><b>${e(b.heading)}</b> <span class="m" style="font-size:12px;color:${MUTED};">&middot; ${b.entries.length} add-ons</span></div><table width="100%" cellpadding="0" cellspacing="0" role="presentation">${inner}</table>`);
+    } else {
+      b.entries.forEach((x, i) => items.push(`${b.kind === "sector" && i === 0 ? `<div style="margin-bottom:5px;">${label(b.heading ?? "", 10, MUTED, "m")}</div>` : ""}${dealEntry(x, editorView)}`));
+    }
+  }
+  return `<div style="margin:14px 0 8px 0;font-size:13px;line-height:1.3;"><b class="k" style="color:${INK};">${e(g.label)}</b> <span class="m" style="color:${MUTED};">${g.count}</span></div>${rows(items)}`;
+}
+
+function deals(c: NewsletterContentV2, weekly: boolean, webUrl: string, editorView = false): string {
+  const all = c.deal_tracker ?? [];
+  const held = tight >= 3 ? Math.max(0, all.length - LEDGER_CAP) : 0;
+  const groups = dealGroups(held ? all.slice(0, LEDGER_CAP) : all, weekly);
+  if (!groups.length) return "";
+  const n = groups.reduce((s, g) => s + g.count, 0) + held;
+  const more = held ? `<div class="k" style="margin-top:12px;font-size:14px;line-height:1.5;color:${INK};">${held} more in <a href="${e(webUrl)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">the full ledger online</a>.</div>` : "";
+  const body = groups.map((g) => dealGroup(g, editorView)).join("") + more;
+  // The first group's heading sits right under the section label.
+  return section("Deals", `${n} ${weekly ? "this week" : "today"}`, body.replace("margin:14px 0 8px 0", "margin:0 0 8px 0"));
+}
+
+// ---- funds, people, the rest -------------------------------------------------
+
+function funds(list: FundRow[], editorView = false): string {
+  const ledger = fundLedger(list);
+  if (!ledger.length) return "";
+  const trs = ledger.map((f) => {
+    const status = [f.status, f.over].filter(Boolean).join(" &middot; ");
+    return `<tr>
+<td class="l" valign="top" style="padding:8px 10px 8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:14px;line-height:1.4;">${f.firm ? `<b class="k" style="color:${INK};">${e(f.firm)}</b> ${link(f.fund.source_url, f.name, false)}` : link(f.fund.source_url, f.name)}${tight >= 1 ? "" : text(f.sub, 12, 2, MUTED, "m")}${draftNote(editorView, [f.fund.source])}</td>
+<td class="l" valign="top" align="right" style="padding:8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:14px;line-height:1.4;white-space:nowrap;">${f.amount ? `<b class="k" style="color:${INK};">${e(f.amount)}</b>${f.against ? ` <span class="m" style="font-size:12px;color:${MUTED};">${e(f.against)}</span>` : ""}<br>` : ""}<span class="m" style="font-size:12px;color:${MUTED};">${status}</span></td>
+</tr>`;
+  }).join("");
+  return section("Fund closes", "raised against target", `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${trs}</table>`);
+}
+
+function people(items: Article[]): string {
+  const groups = peopleByFirm(items);
+  if (!groups.length) return "";
+  const cell = `border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13.5px;line-height:1.45;`;
+  const trs = groups.map((g) => {
+    const moves = g.moves.map((m) => link(m.url, m.text, false)).join("<br>");
+    return g.firm
+      ? `<tr><td class="l k" valign="top" width="38%" style="padding:7px 10px 7px 0;${cell}font-weight:700;color:${INK};">${e(g.firm)}</td><td class="l" valign="top" style="padding:7px 0;${cell}">${moves}</td></tr>`
+      : `<tr><td class="l" colspan="2" style="padding:7px 0;${cell}">${moves}</td></tr>`;
+  }).join("");
+  return section("People", undefined, `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${trs}</table>`);
+}
+
+function stories(name: string, takeName: string, items: Article[], editorView = false): string {
+  if (!items?.length) return "";
+  return section(name, undefined, rows(items.map((a) =>
+    `<div style="font-size:14.5px;line-height:1.4;">${link(a.source_url, a.title)}</div>${text(a.summary)}${take(takeName, a.why_it_matters)}${draftNote(editorView, [a.source])}`)));
+}
+
+function scoreboard(sb: Scoreboard | null | undefined, weekly: boolean): string {
   if (!sb) return "";
-  const block = (title: string, headers: [string, string], rows: [string, string][]) =>
-    rows.length
-      ? `<div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};margin:0 0 4px 0;">${escapeHtml(title)}</div>
-         <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-bottom:16px;">
-           <tr>
-             <th align="left" style="padding:6px 0;font-family:${SANS};font-size:13px;font-weight:700;color:${INK};border-bottom:1px solid ${MUTED};">${headers[0]}</th>
-             <th align="right" style="padding:6px 0;font-family:${SANS};font-size:13px;font-weight:700;color:${INK};border-bottom:1px solid ${MUTED};">${headers[1]}</th>
-           </tr>
-           ${rows.map(([a, b]) => `<tr>
-             <td style="padding:6px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;color:${INK};">${a}</td>
-             <td align="right" style="padding:6px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;font-weight:700;color:${INK};white-space:nowrap;">${b}</td>
-           </tr>`).join("")}
-         </table>`
+  const table = (title: string, list: [string, string][]) =>
+    list.length
+      ? `<div style="margin:10px 0 2px 0;">${label(title, 10, MUTED, "m")}</div><table width="100%" cellpadding="0" cellspacing="0" role="presentation">${list.map(([a, b]) => `<tr><td class="l k" style="padding:5px 8px 5px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;line-height:1.4;color:${INK};">${a}</td><td class="l k" align="right" style="padding:5px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;font-weight:700;color:${INK};white-space:nowrap;">${b}</td></tr>`).join("")}</table>`
       : "";
+  const platforms = table("Add-ons by platform", (sb.platforms ?? []).map((p) => [`${e(p.platform)} <span class="m" style="color:${MUTED};">${e(p.sponsor)}</span>`, String(p.n)]));
+  // Weekdays carry the platform count only; the full tables run on Friday.
+  if (!weekly || tight >= 1) return platforms ? section("Platform watch", `last ${sb.window_days} days`, platforms.replace("margin:10px 0 2px 0", "margin:0 0 2px 0")) : "";
   const parts = [
-    block("Busiest sponsors", ["Sponsor", "Deals"], sb.sponsors.map((s) => [escapeHtml(s.sponsor), String(s.n)])),
-    block("Banks posting closings", ["Bank", "Closings"], sb.banks.map((b) => [escapeHtml(b.name), String(b.n)])),
-    block("Platforms stacking add-ons", ["Platform", "Add-ons"], sb.platforms.map((p) => [`${escapeHtml(p.platform)} <span style="color:${MUTED};">(${escapeHtml(p.sponsor)})</span>`, String(p.n)])),
-    weekly
-      ? block("Sector pace: week vs 4-wk avg", ["Sector", "Week / avg"], sb.sectors.filter((s) => s.this_week || s.weekly_avg).map((s) => [escapeHtml(s.sector), `${s.this_week} <span style="font-weight:400;color:${MUTED};">/ ${s.weekly_avg}</span>`]))
-      : "",
+    table("Busiest sponsors", (sb.sponsors ?? []).map((s) => [e(s.sponsor), String(s.n)])),
+    table("Advisors by closings", (sb.banks ?? []).map((b) => [e(b.name), String(b.n)])),
+    platforms,
+    table("Sector pace: week against 4-week average", (sb.sectors ?? []).filter((s) => s.this_week || s.weekly_avg).map((s) => [e(s.sector), `${s.this_week} <span class="m" style="font-weight:400;color:${MUTED};">/ ${s.weekly_avg}</span>`])),
   ].filter(Boolean);
   if (!parts.length) return "";
-  const sub = sb.radar?.total ? `last ${sb.window_days} days · ${sb.radar.total} deals tracked · ${sb.radar.below} reported only here` : `last ${sb.window_days} days`;
-  return sectionLabel("The Scoreboard", sub, "secondary") + body(parts.join(""), "16px 24px 8px 24px");
+  return section("The Scoreboard", `last ${sb.window_days} days`, parts.join("").replace("margin:10px 0 2px 0", "margin:0 0 2px 0"));
 }
 
-function marketTicker(quotes: MarketQuote[]): string {
-  if (!quotes?.length) return "";
-  const cells = quotes
-    .slice(0, 6)
-    .map((q) => {
-      const isRate = q.unit === "percent" || q.unit === "bps";
-      const price = isRate
-        ? `${q.price.toFixed(2)}%`
-        : q.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const up = q.change >= 0;
-      const delta = isRate ? `${up ? "+" : ""}${Math.round(q.change * 100)} bps` : `${up ? "+" : ""}${q.changePercent.toFixed(2)}%`;
-      return `<td align="center" style="padding:8px 4px;">
-        <p style="font-family:${MONO};font-size:11px;color:${MUTED};margin:0;white-space:nowrap;">${escapeHtml(q.name)}</p>
-        <p style="font-family:${SANS};font-size:14px;font-weight:700;color:${INK};margin:4px 0 2px 0;">${price}</p>
-        <p style="font-family:${MONO};font-size:12px;color:${up ? UP : DOWN};margin:0;">${delta}</p>
-      </td>`;
-    })
-    .join("");
-  return `<tr><td style="padding:16px 12px;border-bottom:2px solid ${INK};background-color:#f7f7f7;">
-    <table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr>${cells}</tr></table>
-  </td></tr>`;
-}
-
-function editorsNote(c: NewsletterContentV2, o: IssueEmailOptions, greeting: string): string {
-  const note = c.editors_note;
-  const greet = greeting ? `<p style="font-family:${SANS};font-size:13px;color:${MUTED};margin:0 0 12px 0;">${greeting}</p>` : "";
-  if (!note) return greet ? `<tr><td style="${RULE_MARK}padding:24px 24px 12px 24px;">${greet}</td></tr>` : "";
-  const paras = note.paragraphs
-    .map((p) => `<p style="font-family:${SERIF};font-size:16px;line-height:1.65;color:${INK};margin:0 0 14px 0;">${escapeHtml(p)}</p>`)
-    .join("");
-  return `
-  <tr><td style="${RULE_MARK}padding:24px;">
-    ${greet}
-    <h2 style="font-family:${SANS};font-size:22px;line-height:1.25;font-weight:700;color:${INK};margin:0 0 12px 0;">${escapeHtml(note.headline)}</h2>
-    ${paras}
-  </td></tr>`;
-}
-
-function headlines(items: Article[], editorView = false): string {
+function editorItems(name: string, sub: string | undefined, items: EditorItem[]): string {
   if (!items?.length) return "";
-  const rows = items
-    .map((a, i) =>
-      item(`
-        ${headline(a.source_url, a.title)}
-        ${summary(a.summary, a.source_url)}
-        ${a.why_it_matters ? takeLine("Why it matters", a.why_it_matters) : ""}
-        ${draftNote(editorView, [a.source])}`, i),
-    )
-    .join("");
-  return sectionLabel("Top Headlines", undefined, "default") + body(rows);
-}
-
-// A deal with nothing more to say than the fact of it: one line, no chips, no take, no file.
-const VERB = (d: DealRow) => d.deal_type === "exit" ? "exits" : d.deal_type === "add-on" ? "adds on" : d.deal_type === "recap" ? "recaps" : d.deal_type === "growth" ? "invests in" : "acquires";
-const briefLine = (d: DealRow, editorView = false) => `
-  <div style="font-family:${SANS};font-size:13px;line-height:1.55;color:${BODY};margin-top:9px;">
-    ${d.sector ? `<span style="font-family:${MONO};font-size:10px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};margin-right:6px;">${escapeHtml(d.sector)}</span>` : ""}${((p: [string, string]) => `${p[0] ? `<strong style="color:${INK};">${escapeHtml(p[0])}</strong>` : ""}${escapeHtml(p[1])}`)(briefParts(d))}
-    ${draftNote(editorView, [d.source])}
-  </div>`;
-
-function dealTracker(deals: DealRow[], weekly = false, editorView = false): string {
-  if (!deals?.length) return "";
-  const full = deals.filter((d) => d.tier !== "brief");
-  const briefs = deals.filter((d) => d.tier === "brief");
-  const rows = full
-    .map((d, i) => {
-      const facts: string[] = [];
-      if (d.sector) facts.push(d.sector);
-      if (d.enterprise_value_millions) facts.push(`EV ${fmtMillions(d.enterprise_value_millions)}`);
-      if (d.ebitda_millions) facts.push(`EBITDA ${fmtMillions(d.ebitda_millions)}`);
-      if (d.ev_ebitda_multiple) facts.push(fmtMultiple(d.ev_ebitda_multiple));
-      if (d.hq_state) facts.push(d.hq_state);
-      if (d.seller_type && d.seller_type !== "unknown") facts.push(`${d.seller_type}-owned seller`.replace("sponsor-owned seller", "sponsor seller").replace("corporate-owned seller", "corporate carve-out"));
-      const parties = [d.advisors ? `Advisors: ${d.advisors}` : "", d.lender ? `Debt: ${d.lender}` : ""].filter(Boolean).join("  ·  ");
-      return item(`
-        <div style="margin-bottom:6px;">${chip(DEAL_TYPE_LABEL[d.deal_type] ?? "Deal", !!d.featured)}${d.featured ? chip(weekly ? "Deal of the week" : "Deal of the day", true) : ""}${d.first_seen ? chip(`First here ${new Date(d.first_seen + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`, true) : ""}</div>
-        <div style="font-family:${SANS};font-size:14px;line-height:1.4;color:${INK};"><strong>${escapeHtml(d.sponsor)}</strong> ${VERB(d)} ${link(d.source_url, d.target)}${d.platform && d.deal_type === "add-on" ? ` <span style="color:${MUTED};">via ${escapeHtml(d.platform)}</span>` : ""}</div>
-        ${facts.length ? meta(facts.join("  ·  ")) : ""}
-        ${summary(d.summary)}
-        ${parties ? `<div style="font-family:${SANS};font-size:12px;color:${BODY};margin-top:4px;">${escapeHtml(parties)}</div>` : ""}
-        ${d.editor_take ? takeLine("Our read", d.editor_take) : ""}
-        ${fileBlock(d.file)}
-        ${draftNote(editorView, [d.source])}`, i);
-    })
-    .join("");
-  const briefBlock = briefs.length
-    ? `<div style="margin-top:${full.length ? 22 : 0}px;${full.length ? `border-top:1px solid ${LINE};padding-top:14px;` : ""}">
-        <span style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;">In brief</span>
-        ${briefs.map((d) => briefLine(d, editorView)).join("")}
-      </div>`
-    : "";
-  const multiples = deals.filter((d) => d.ev_ebitda_multiple).length;
-  const sub = weekly ? `${deals.length} tracked${multiples ? ` · ${multiples} with disclosed multiples` : ""}` : briefs.length ? `${deals.length} announced today` : "announced today, with our file on each";
-  return sectionLabel(weekly ? "This Week's Deals" : "Deal Tracker", sub, "default") + body(rows + briefBlock);
-}
-
-function fundTracker(funds: FundRow[], weekly = false, editorView = false): string {
-  if (!funds?.length) return "";
-  const th = (t: string, align = "left") =>
-    `<th align="${align}" style="padding:8px 0;font-family:${SANS};font-size:13px;font-weight:700;color:${INK};border-bottom:1px solid ${MUTED};">${t}</th>`;
-  const rows = funds
-    .map((f) => {
-      const size = f.raised_millions
-        ? `${fmtMillions(f.raised_millions)} raised${f.target_millions ? ` / ${fmtMillions(f.target_millions)}` : ""}`
-        : f.target_millions
-          ? fmtMillions(f.target_millions)
-          : "n/d";
-      const sub = [f.strategy, f.headquarters].filter(Boolean).join(" · ");
-      return `<tr>
-        <td valign="top" style="padding:8px 8px 8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;line-height:1.4;color:${INK};">
-          ${link(f.source_url, `${f.firm} — ${f.fund_name}`, false)}
-          ${sub ? `<div style="font-size:12px;color:${MUTED};margin-top:2px;">${escapeHtml(sub)}</div>` : ""}
-          ${draftNote(editorView, [f.source])}
-        </td>
-        <td valign="top" style="padding:8px 8px 8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;color:${INK};white-space:nowrap;">${escapeHtml(size)}</td>
-        <td valign="top" style="padding:8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;color:${INK};white-space:nowrap;">${escapeHtml(FUND_STATUS_LABEL[f.status] ?? "Update")}</td>
-      </tr>`;
-    })
-    .join("");
-  return sectionLabel(weekly ? "This Week's Funds" : "Fund Tracker", "sub-$1B vehicles", "secondary") +
-    body(`<table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr>${th("Fund")}${th("Target")}${th("Status")}</tr>${rows}</table>`);
-}
-
-function peopleMoves(items: Article[]): string {
-  if (!items?.length) return "";
-  const lis = items
-    .map((a) => {
-      const parts = (a.summary ?? "").split(" — ");
-      const detail = parts.length > 1 ? parts.slice(1).join(" — ") : a.summary ?? "";
-      return `<li style="padding:4px 0;font-family:${SANS};font-size:13px;line-height:1.5;color:${BODY};">${link(a.source_url, a.title)}${detail ? ` ${escapeHtml(detail)}` : ""}</li>`;
-    })
-    .join("");
-  return sectionLabel("People Moves", undefined, "outline") + body(`<ul style="margin:0;padding-left:20px;list-style-type:disc;">${lis}</ul>`);
-}
-
-function editorItems(label: string, sub: string | undefined, items: EditorItem[], variant: BadgeVariant, boxed = false): string {
-  if (!items?.length) return "";
-  const rows = items
-    .map((it, i) =>
-      item(
-        `<div style="${boxed ? `background-color:${SOFT};border:1px solid ${LINE};padding:12px 14px;` : ""}">
-          ${headline(it.url, it.headline)}
-          ${summary(it.body)}
-          ${it.attribution ? meta(it.attribution) : ""}
-        </div>`,
-        i,
-      ),
-    )
-    .join("");
-  return sectionLabel(label, sub, variant) + body(rows);
+  return section(name, sub, rows(items.map((it) =>
+    `<div style="font-size:14.5px;line-height:1.4;">${link(it.url, it.headline)}</div>${text(it.body)}${text(it.attribution, 12, 3, MUTED, "m")}`)));
 }
 
 function overheard(items: EditorItem[]): string {
   if (!items?.length) return "";
-  const rows = items
-    .map((it, i) =>
-      item(`
-        <p style="font-family:${SERIF};font-style:italic;font-size:15px;line-height:1.6;color:${INK};margin:0;">&ldquo;${escapeHtml(it.headline.trim().replace(/^["“”']+|["“”']+$/g, ""))}&rdquo;</p>
-        ${it.body ? `<p style="font-family:${SANS};font-size:13px;line-height:1.55;color:${MUTED};margin:4px 0 0 0;">${escapeHtml(it.body)}</p>` : ""}
-        ${it.attribution ? meta(`— ${it.attribution}`) : ""}`, i),
-    )
-    .join("");
-  return sectionLabel("Overheard", undefined, "outline") + body(rows);
-}
-
-function marketPulse(items: Article[]): string {
-  if (!items?.length) return "";
-  const rows = items
-    .map((a, i) =>
-      item(`
-        ${headline(a.source_url, a.title)}
-        ${summary(a.summary, a.source_url)}
-        ${a.why_it_matters ? takeLine("For the LMM", a.why_it_matters) : ""}`, i),
-    )
-    .join("");
-  return sectionLabel("Macro & Credit", undefined, "secondary") + body(rows);
+  return section("Overheard", undefined, rows(items.map((it) =>
+    `<div class="k" style="font-family:${SERIF};font-style:italic;font-size:15px;line-height:1.55;color:${INK};">&ldquo;${e(it.headline.trim().replace(/^["“”']+|["“”']+$/g, ""))}&rdquo;</div>${text(it.body)}${text(it.attribution, 12, 3, MUTED, "m")}`)));
 }
 
 function theRead(c: NewsletterContentV2): string {
   const r = c.the_read;
   if (!r) return "";
-  return sectionLabel("The Read", "one piece worth your time", "default") + body(`
-    <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border:2px solid ${INK};"><tr><td style="padding:16px 18px;">
-      ${headline(r.url, r.title)}
-      ${meta(r.source)}
-      <div style="font-family:${SERIF};font-size:15px;line-height:1.6;color:${INK};margin-top:10px;">${escapeHtml(r.take)}${readMore(r.url)}</div>
-    </td></tr></table>`);
+  return section("The Read", "one piece worth your time", `<div style="font-size:15px;line-height:1.4;">${link(r.url, r.title)}</div>${text(publisher(r.source), 12, 2, MUTED, "m")}<div class="k" style="font-family:${SERIF};font-size:15px;line-height:1.6;color:${INK};margin-top:8px;">${e(r.take)}</div>`);
 }
 
 function weekendReads(c: NewsletterContentV2): string {
   const reads = c.weekend_reads ?? [];
   if (!reads.length) return "";
-  const rows = reads.map((r, i) => item(`
-      <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};margin-bottom:4px;">${String(i + 1).padStart(2, "0")} &middot; ${escapeHtml(r.publisher)}${r.minutes ? ` &middot; ${r.minutes} min` : ""}</div>
-      <div style="font-family:${SANS};font-size:16px;line-height:1.35;font-weight:700;">${link(r.url, r.title)}</div>
-      <div style="font-family:${SERIF};font-size:15px;line-height:1.6;color:${INK};margin-top:6px;">${escapeHtml(r.note)}</div>`, i)).join("");
-  return sectionLabel("Weekend Reading", "the week's best long reads, picked by the desk", "default") + body(rows);
-}
-
-// The standing ask. Bankers, lenders and sponsors want their closings seen; most never issue a
-// release. Daily and Friday issues only.
-function sendUsYourClosing(c: NewsletterContentV2, o: IssueEmailOptions): string {
-  if ((c.weekend_reads ?? []).length) return "";
-  return `
-  <tr><td style="${RULE_MARK}padding:18px 24px;">
-    <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border:1px solid ${INK};"><tr><td style="padding:14px 16px;">
-      <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;margin-bottom:4px;">Closed a deal?</div>
-      <div style="font-family:${SANS};font-size:14px;line-height:1.5;color:${INK};">Sponsors, bankers and lenders: send us your closing and it runs here, with your firm credited on the Scoreboard. No release needed. Reply to this email or use <a href="${escapeHtml(o.siteUrl)}/tip?kind=closing" style="color:${INK};font-weight:700;text-decoration:underline;">the closing form</a>.</div>
-    </td></tr></table>
-  </td></tr>`;
-}
-
-function referralBlock(o: IssueEmailOptions): string {
-  const next = o.referralCount < 3 ? 3 : o.referralCount < 10 ? 10 : o.referralCount < 25 ? 25 : null;
-  const progress = next ? `${o.referralCount} of ${next} toward your next unlock.` : `${o.referralCount} referrals. You're carrying this thing.`;
-  return `
-  <tr><td style="${RULE_MARK}padding:24px;">
-    <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background-color:${INK};border-radius:6px;"><tr><td style="padding:20px 22px;">
-      <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${FAINT};">Know a GP who'd read this?</div>
-      <div style="font-family:${SANS};font-size:14px;line-height:1.55;color:#fff;margin-top:6px;">Forward this, or share your link. 3 referrals unlocks the deal database; 10 gets you the quarterly LMM multiples report.</div>
-      <div style="margin-top:12px;"><a href="${escapeHtml(o.referralUrl)}" style="font-family:${MONO};font-size:12px;color:#fff;text-decoration:underline;word-break:break-all;">${escapeHtml(o.referralUrl)}</a></div>
-      <div style="font-family:${SANS};font-size:12px;color:${FAINT};margin-top:8px;">${escapeHtml(progress)}</div>
-    </td></tr></table>
-  </td></tr>`;
+  return section("Weekend Reading", "the week's best long reads, picked by the desk", rows(reads.map((r, i) =>
+    `<div style="margin-bottom:3px;">${label(`${String(i + 1).padStart(2, "0")} · ${r.publisher}${r.minutes ? ` · ${r.minutes} min` : ""}`, 10, MUTED, "m")}</div><div style="font-size:16px;line-height:1.35;">${link(r.url, r.title)}</div><div class="k" style="font-family:${SERIF};font-size:15px;line-height:1.6;color:${INK};margin-top:6px;">${e(r.note)}</div>`)));
 }
 
 // One-click reader question. Each option is a link carrying the reader's own token, so a vote
@@ -430,26 +279,17 @@ function pollBlock(c: NewsletterContentV2, o: IssueEmailOptions): string {
   let out = "";
   if (c.poll_result && c.poll_result.total > 0) {
     const r = c.poll_result;
-    const rows = r.options.map((opt, i) => {
+    const trs = r.options.map((opt, i) => {
       const pct = Math.round((r.counts[i] / r.total) * 100);
-      return `<tr><td style="padding:5px 0;font-family:${SANS};font-size:14px;color:${INK};">${escapeHtml(opt)}</td><td align="right" style="padding:5px 0 5px 12px;font-family:${MONO};font-size:13px;font-weight:700;color:${INK};white-space:nowrap;">${pct}%</td></tr>
-      <tr><td colspan="2" style="padding:0 0 6px 0;"><table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr><td width="${Math.max(pct, 1)}%" style="background-color:${INK};height:6px;font-size:0;line-height:0;">&nbsp;</td><td style="background-color:${CHIP};height:6px;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>`;
+      return `<tr><td class="k" style="padding:5px 0;font-family:${SANS};font-size:14px;color:${INK};">${e(opt)}</td><td class="k" align="right" style="padding:5px 0 5px 12px;font-family:${SANS};font-size:13px;font-weight:700;color:${INK};white-space:nowrap;">${pct}%</td></tr>
+<tr><td colspan="2" style="padding:0 0 6px 0;"><table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr><td width="${Math.max(pct, 1)}%" style="background-color:${MUTED};height:6px;font-size:0;line-height:0;">&nbsp;</td><td class="l" style="background-color:${LINE};height:6px;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>`;
     }).join("");
-    out += `<tr><td style="${RULE_MARK}padding:24px;">
-      <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};">Last week you said · ${r.total} answers</div>
-      <div style="font-family:${SANS};font-size:16px;font-weight:700;line-height:1.4;color:${INK};margin:6px 0 10px 0;">${escapeHtml(r.question)}</div>
-      <table width="100%" cellpadding="0" cellspacing="0" role="presentation">${rows}</table>
-    </td></tr>`;
+    out += section("Last week you said", `${r.total} answers`, `<div class="k" style="font-size:16px;font-weight:700;line-height:1.4;color:${INK};margin-bottom:8px;">${e(r.question)}</div><table width="100%" cellpadding="0" cellspacing="0" role="presentation">${trs}</table>`);
   }
   if (c.poll && token) {
     const p = c.poll;
-    const links = p.options.map((opt, i) => `<tr><td style="padding:4px 0;"><a href="${escapeHtml(`${o.siteUrl}/vote?p=${p.id}&o=${i}&t=${token}`)}" style="display:block;border:1px solid ${INK};border-radius:6px;padding:10px 14px;font-family:${SANS};font-size:14px;color:${INK};text-decoration:none;">${escapeHtml(opt)}</a></td></tr>`).join("");
-    out += `<tr><td style="${RULE_MARK}padding:24px;">
-      <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};">One question · one click</div>
-      <div style="font-family:${SANS};font-size:16px;font-weight:700;line-height:1.4;color:${INK};margin:6px 0 10px 0;">${escapeHtml(p.question)}</div>
-      <table width="100%" cellpadding="0" cellspacing="0" role="presentation">${links}</table>
-      <div style="font-family:${SANS};font-size:12px;color:${MUTED};margin-top:8px;">Answers are counted, never attributed. Results in next Tuesday's issue.</div>
-    </td></tr>`;
+    const links = p.options.map((opt, i) => `<tr><td style="padding:4px 0;"><a href="${e(`${o.siteUrl}/vote?p=${p.id}&o=${i}&t=${token}`)}" class="k rk" style="display:block;border:1px solid ${INK};padding:10px 14px;font-family:${SANS};font-size:14px;color:${INK};text-decoration:none;">${e(opt)}</a></td></tr>`).join("");
+    out += section("One question", "one click", `<div class="k" style="font-size:16px;font-weight:700;line-height:1.4;color:${INK};margin-bottom:8px;">${e(p.question)}</div><table width="100%" cellpadding="0" cellspacing="0" role="presentation">${links}</table>${text("Answers are counted, never attributed. Results in next Tuesday's issue.", 12, 8, MUTED, "m")}`);
   }
   return out;
 }
@@ -461,69 +301,87 @@ function partnerUnits(c: NewsletterContentV2, o: IssueEmailOptions, placement: "
   const u = (c.partners ?? []).find((x) => x.placement === placement);
   if (!u) return "";
   const href = partnerLink(o.siteUrl, u, o.newsletterId);
-  const label = placement === "presenting" ? "Presented by" : "A word from our partner";
-  const logo = u.logo_url ? `<a href="${escapeHtml(href)}"><img src="${escapeHtml(u.logo_url)}" alt="${escapeHtml(u.advertiser)}" height="28" style="height:28px;width:auto;display:block;margin:0 0 10px 0;"></a>` : "";
+  const name = placement === "presenting" ? "Presented by" : "A word from our partner";
+  const logo = u.logo_url ? `<a href="${e(href)}"><img src="${e(u.logo_url)}" alt="${e(u.advertiser)}" height="28" style="height:28px;width:auto;display:block;margin:8px 0 0 0;border:0;"></a>` : "";
   return `
-  <tr><td style="${RULE_MARK}padding:20px 24px;background-color:${SOFT};">
-    <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;margin-bottom:10px;">${label} ${escapeHtml(u.advertiser)}</div>
-    ${logo}
-    ${u.headline ? `<div style="font-family:${SANS};font-size:17px;line-height:1.35;font-weight:700;color:${INK};margin:0 0 6px 0;"><a href="${escapeHtml(href)}" style="color:${INK};text-decoration:none;">${escapeHtml(u.headline)}</a></div>` : ""}
-    <div style="font-family:${SANS};font-size:14px;line-height:1.6;color:${BODY};">${escapeHtml(u.body)}</div>
-    <div style="margin-top:12px;"><a href="${escapeHtml(href)}" style="display:inline-block;background-color:${INK};color:#ffffff;font-family:${SANS};font-size:13px;font-weight:700;text-decoration:none;padding:9px 16px;border-radius:6px;">${escapeHtml(u.cta_text || "Learn more")} &rarr;</a></div>
-  </td></tr>`;
+<tr><td style="padding:24px 20px 0 20px;"><table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr><td class="s l" style="padding:14px 16px;background-color:${SOFT};border:1px solid ${LINE};font-family:${SANS};">
+${label(`${name} ${u.advertiser}`, 10, MUTED, "m")}
+${logo}
+${u.headline ? `<div style="font-size:17px;line-height:1.35;font-weight:700;margin-top:8px;"><a href="${e(href)}" class="k" style="color:${INK};text-decoration:none;">${e(u.headline)}</a></div>` : ""}
+${text(u.body, 14, 6)}
+<div style="margin-top:10px;font-size:13px;"><a href="${e(href)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">${e(u.cta_text || "Learn more")} &rarr;</a></div>
+</td></tr></table></td></tr>`;
 }
 
 function classifieds(c: NewsletterContentV2, o: IssueEmailOptions): string {
   const list = (c.partners ?? []).filter((x) => x.placement === "classified");
   if (!list.length) return "";
-  const rows = list.map((u) => {
+  const items = list.map((u) => {
     const href = partnerLink(o.siteUrl, u, o.newsletterId);
-    return `<div style="font-family:${SANS};font-size:13px;line-height:1.55;color:${BODY};margin-top:8px;"><a href="${escapeHtml(href)}" style="color:${INK};font-weight:700;text-decoration:underline;">${escapeHtml(u.headline || u.advertiser)}</a>: ${escapeHtml(u.body)}</div>`;
-  }).join("");
+    return `<div class="b" style="font-size:13px;line-height:1.55;color:${BODY};"><a href="${e(href)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">${e(u.headline || u.advertiser)}</a>: ${e(u.body)}</div>`;
+  });
+  return section("Classifieds · paid", undefined, `${rows(items)}<div style="font-size:11px;margin-top:8px;"><a href="${e(o.siteUrl)}/advertise" class="m" style="color:${MUTED};text-decoration:underline;">Put your firm in front of this list</a></div>`);
+}
+
+// ---- closing -----------------------------------------------------------------
+
+// The standing asks, in one block: pass the letter on, and send us what closed. Bankers, lenders
+// and sponsors want their closings seen and most never issue a release. The tip half is left off
+// the Saturday reading edition.
+function closingBlock(c: NewsletterContentV2, o: IssueEmailOptions): string {
+  const site = o.siteUrl.replace(/\/$/, "");
+  const shown = site.replace(/^https?:\/\//, "");
+  const personal = /[?&]ref=[^&\s]+/.test(o.referralUrl);
+  const a = (href: string, t: string) => `<a href="${e(href)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">${e(t)}</a>`;
+  const next = o.referralCount < 3 ? 3 : o.referralCount < 10 ? 10 : o.referralCount < 25 ? 25 : null;
+  const forward = `<div class="k" style="font-size:14px;line-height:1.55;color:${INK};"><b>Forward this to a colleague.</b> They can subscribe free at ${a(`${site}/#subscribe`, shown)}.${personal ? ` Or share your own link, ${a(o.referralUrl, o.referralUrl.replace(/^https?:\/\//, ""))}: 3 referrals unlocks the deal database, 10 the quarterly multiples report. ${next ? `You have ${o.referralCount} of ${next}.` : `You have ${o.referralCount}.`}` : ""}</div>`;
+  const tips = (c.weekend_reads ?? []).length ? "" : `<div class="k" style="margin-top:10px;font-size:14px;line-height:1.55;color:${INK};"><b>Closed a deal?</b> Sponsors, bankers and lenders: send us your closing and it runs in the ledger. No release needed. Reply to this email${o.tipEmail ? `, write to ${a(`mailto:${o.tipEmail}`, o.tipEmail)}` : ""} or use ${a(`${site}/tip?kind=closing`, `${shown}/tip`)}.</div>`;
+  const line = c.closing_line ? `<div class="k" style="font-family:${SERIF};font-size:15px;line-height:1.6;color:${INK};margin-bottom:14px;">${e(c.closing_line)}</div>` : "";
   return `
-  <tr><td style="${RULE_MARK}padding:20px 24px;">
-    <div style="font-family:${MONO};font-size:11px;text-transform:uppercase;letter-spacing:0.5px;color:${MUTED};font-weight:700;">Classifieds · paid</div>
-    ${rows}
-    <div style="font-family:${SANS};font-size:11px;color:${FAINT};margin-top:10px;"><a href="${escapeHtml(o.siteUrl)}/advertise" style="color:${FAINT};text-decoration:underline;">Put your firm in front of this list</a></div>
-  </td></tr>`;
+<tr><td style="padding:24px 20px 22px 20px;font-family:${SANS};">
+<table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr><td class="rk" style="border-top:2px solid ${INK};padding-top:14px;font-family:${SANS};">${line}${forward}${tips}</td></tr></table>
+</td></tr>`;
 }
 
 // ---- whole issue -------------------------------------------------------------
 
 export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): string {
-  const dateStr = o.issueDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  let html = "";
+  for (tight = 0; tight <= 3; tight++) {
+    html = build(c, o);
+    if (html.length <= LIMIT) break;
+  }
+  tight = 0;
+  return html;
+}
+
+function build(c: NewsletterContentV2, o: IssueEmailOptions): string {
+  const dateStr = o.issueDate.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" });
   const preheader = o.preheader ?? "";
-  const greeting = o.firstName ? `Morning, ${escapeHtml(o.firstName)}.` : "";
+  const greeting = o.firstName ? `Morning, ${e(o.firstName)}.` : "";
   const weekly = c.edition === "weekly";
 
-  const closing = c.closing_line
-    ? `<tr><td style="${RULE_MARK}padding:24px;font-family:${SERIF};font-size:15px;line-height:1.6;color:${INK};">${escapeHtml(c.closing_line)}</td></tr>`
-    : "";
-
-  // First block sits directly under the ticker/masthead rule: drop its top rule.
-  const blocks = [
-    editorsNote(c, o, greeting),
+  const sections = [
+    rundownBlock(c),
+    lede(c, greeting),
     partnerUnits(c, o, "presenting"),
-    belowRadar(c.below_radar, o.editorView),
-    dealTracker(c.deal_tracker, weekly, o.editorView),
+    scoops(c.below_radar, o.editorView),
+    deals(c, weekly, o.webUrl, o.editorView),
     partnerUnits(c, o, "mid"),
-    editorItems("On the Market", "processes we're hearing about", c.on_the_market, "outline", true),
+    editorItems("On the Market", "processes we're hearing about", c.on_the_market),
+    funds(c.fund_tracker, o.editorView),
+    people(c.people_moves),
     scoreboard(c.scoreboard, weekly),
-    fundTracker(c.fund_tracker, weekly, o.editorView),
-    headlines(c.top_headlines, o.editorView),
-    peopleMoves(c.people_moves),
-    marketPulse(c.market_pulse),
+    stories("Headlines", "Why it matters", c.top_headlines, o.editorView),
+    stories("Macro & Credit", "For the LMM", c.market_pulse),
     overheard(c.overheard),
     weekendReads(c),
     theRead(c),
-    editorItems("Jobs", "open seats in the LMM", c.jobs, "secondary"),
+    editorItems("Jobs", "open seats in the LMM", c.jobs),
     pollBlock(c, o),
     classifieds(c, o),
-    closing,
-    sendUsYourClosing(c, o),
-    referralBlock(o),
-  ].join("\n");
-  const sections = blocks.replace(RULE_MARK, "").split(RULE_MARK).join(RULE_CSS);
+    closingBlock(c, o),
+  ].filter(Boolean).join("\n");
 
   return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
@@ -531,55 +389,59 @@ export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="x-apple-disable-message-reformatting">
-<meta name="color-scheme" content="light">
-<title>${escapeHtml(o.subject)}</title>
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>${e(o.subject)}</title>
 <style>
+  :root { color-scheme: light dark; supported-color-schemes: light dark; }
   body { margin:0; padding:0; background:${PAGE}; -webkit-text-size-adjust:100%; }
   table { border-collapse:collapse; }
   img { border:0; line-height:100%; }
   a { color:${INK}; }
   @media only screen and (max-width: 620px) {
     .wrap { width:100% !important; }
+    .out { padding:0 !important; }
+  }
+  @media (prefers-color-scheme: dark) {
+    body, .pg { background:#0e1014 !important; }
+    .card { background:#16181d !important; border-color:#4b5563 !important; }
+    .k, .k a, a.k { color:#f3f4f6 !important; }
+    .b { color:#d1d5db !important; }
+    .m, .m a, a.m { color:#9ca3af !important; }
+    .l { border-color:#343a46 !important; }
+    .rk { border-color:#9ca3af !important; }
+    .s { background:#1d2027 !important; }
+    .up { color:#4ade80 !important; }
+    .dn { color:#f87171 !important; }
   }
 </style>
 </head>
-<body style="margin:0;padding:0;background-color:${PAGE};font-family:${SANS};">
-<div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:${PAGE};">${escapeHtml(preheader)}${"&nbsp;&zwnj;".repeat(60)}</div>
-<table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background-color:${PAGE};"><tr><td align="center" style="padding:20px 8px;">
-  <table class="wrap" width="600" cellpadding="0" cellspacing="0" role="presentation" style="width:600px;max-width:600px;background-color:#ffffff;border:2px solid ${INK};">
+<body class="pg" style="margin:0;padding:0;background-color:${PAGE};font-family:${SANS};">
+<div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:${PAGE};">${e(preheader)}${"&nbsp;&zwnj;".repeat(60)}</div>
+<table class="pg" width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background-color:${PAGE};"><tr><td class="out" align="center" style="padding:16px 6px;">
+<table class="wrap card" width="600" cellpadding="0" cellspacing="0" role="presentation" style="width:600px;max-width:600px;background-color:#ffffff;border:2px solid ${INK};">
 
-    <!-- masthead -->
-    <tr><td style="padding:24px;border-bottom:2px solid ${INK};">
-      <table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr>
-        <td valign="top">
-          <p style="font-family:${MONO};font-size:12px;color:${MUTED};margin:0;">Issue #${o.issueNumber}</p>
-          <h1 style="font-family:${SANS};font-size:24px;font-weight:700;color:${INK};margin:4px 0 0 0;">The GP Pulse</h1>
-          ${weekly ? `<div style="margin-top:8px;">${badge("Week in Review", "default")}</div>` : ""}
-        </td>
-        <td valign="top" align="right" style="font-family:${MONO};font-size:12px;color:${MUTED};line-height:1.6;">
-          ${escapeHtml(dateStr)}<br><a href="${escapeHtml(o.webUrl)}" style="color:${MUTED};text-decoration:underline;">Read online</a>
-        </td>
-      </tr></table>
-    </td></tr>
+<tr><td style="padding:18px 20px 14px 20px;font-family:${SANS};">
+<table width="100%" cellpadding="0" cellspacing="0" role="presentation"><tr>
+<td valign="bottom"><h1 class="k" style="font-family:${SERIF};font-size:27px;line-height:1.1;font-weight:700;color:${INK};margin:0;">The GP Pulse</h1>${weekly ? `<div style="margin-top:5px;">${label("Week in Review", 10, MUTED, "m")}</div>` : ""}</td>
+<td class="m" valign="bottom" align="right" style="font-family:${SANS};font-size:12px;line-height:1.5;color:${MUTED};">${e(dateStr)}<br>No. ${o.issueNumber} &middot; <a href="${e(o.webUrl)}" class="m" style="color:${MUTED};text-decoration:underline;">Read online</a></td>
+</tr></table>
+</td></tr>
+${indexStrip(c.market_data)}
+${sections}
 
-    ${marketTicker(c.market_data)}
+<tr><td class="s rk" style="padding:16px 20px;border-top:2px solid ${INK};background-color:${SOFT};">
+<p class="m" style="font-family:${SANS};font-size:11px;line-height:1.7;color:${MUTED};margin:0;text-align:center;">
+You're receiving this because you subscribed to The GP Pulse. Want a note the evening a deal in your sector prints? Turn on <a href="${e(o.preferencesUrl)}" class="m" style="color:${MUTED};text-decoration:underline;">deal alerts</a>.<br>
+<a href="${e(o.webUrl)}" class="k" style="color:${INK};text-decoration:underline;">Read online</a> |
+<a href="${e(o.preferencesUrl)}" class="k" style="color:${INK};text-decoration:underline;">Manage Preferences</a> |
+<a href="${e(o.unsubscribeUrl)}" class="k" style="color:${INK};text-decoration:underline;">Unsubscribe</a>
+</p>
+<p class="m" style="font-family:${SANS};font-size:10px;line-height:1.6;color:${MUTED};margin:10px 0 0 0;text-align:center;">${e(o.postalAddress)}<br>&copy; ${o.issueDate.getFullYear()} The GP Pulse. All rights reserved.</p>
+</td></tr>
 
-    ${sections}
-
-    <!-- footer -->
-    <tr><td style="padding:20px 24px;border-top:2px solid ${INK};background-color:${SOFT};">
-      <p style="font-family:${SANS};font-size:11px;line-height:1.7;color:${MUTED};margin:0;text-align:center;">
-        You're receiving this because you subscribed to The GP Pulse.<br>
-        Got a deal, a process, or a tip? Reply to this email or use <a href="${escapeHtml(o.siteUrl)}/tip" style="color:${INK};text-decoration:underline;">the tip form</a>. Want a note the evening a deal in your sector prints? Turn on <a href="${escapeHtml(o.preferencesUrl)}" style="color:${INK};text-decoration:underline;">deal alerts</a>.<br>
-        <a href="${escapeHtml(o.webUrl)}" style="color:${INK};text-decoration:underline;">Read online</a> |
-        <a href="${escapeHtml(o.preferencesUrl)}" style="color:${INK};text-decoration:underline;">Manage Preferences</a> |
-        <a href="${escapeHtml(o.unsubscribeUrl)}" style="color:${INK};text-decoration:underline;">Unsubscribe</a>
-      </p>
-      <p style="font-family:${SANS};font-size:10px;color:${FAINT};margin:12px 0 0 0;text-align:center;">${escapeHtml(o.postalAddress)}<br>&copy; ${o.issueDate.getFullYear()} The GP Pulse. All rights reserved.</p>
-    </td></tr>
-
-  </table>
-  ${o.trackingPixel ?? ""}
+</table>
+${o.trackingPixel ?? ""}
 </td></tr></table>
 </body>
 </html>`;
