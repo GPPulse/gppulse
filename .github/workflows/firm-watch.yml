@@ -1,11 +1,27 @@
-# Firm watch: reads the news pages of the ~860 middle-market firms on the watchlist and queues
-# anything new for the nightly classifier. Runs here rather than in an edge function because
-# walking that many sites takes minutes, not seconds. Free-tier Actions minutes cover it.
+# Firm watch: reads the news pages of the firms on the watchlist (about 2,100 sponsors and 1,100
+# advisors, lenders and trade sources) and queues anything new for the nightly classifier. Runs
+# here rather than in an edge function because walking that many sites takes minutes, not seconds.
+# The repository is public, so Actions minutes are free.
 # Uses the same secrets as pipeline.yml: SUPABASE_PROJECT_REF, SUPABASE_ANON_KEY, PIPELINE_SECRET.
+#
+# How it is cut up (since 2026-12-14; see firm-watch/src/plan.mjs for why):
+#   sync      watchlist sync and the crawler's tests. Seconds.
+#   sites     firm sites, four shards side by side. Each shard saves every 120 firms, so a shard
+#             that is cancelled loses at most the batch it was on.
+#   search    Google News: phrase sweep, per-firm searches, portfolio companies. Each part saves
+#             when it finishes and stops when Google stops answering or the clock runs out.
+#   extras    portfolio-page watch and BDC filings. Their own job, so a slow crawl cannot skip them.
+#   discover  looks for news pages at firms not yet checked. Its own job, so it cannot hold up a crawl.
+#
+# GitHub starts scheduled jobs late, by 10 to 14 hours in the week of Dec 7. So the crawl is
+# scheduled three times a day rather than once: whichever slices arrive, the firms they read are
+# stamped, and a slice that starts within 5 hours of another skips what is already read.
 name: Firm watch
 on:
   schedule:
-    - cron: "47 19 * * *"   # daily crawl, 2 hours before the nightly draft build (21:50 UTC)
+    - cron: "17 11 * * *"   # three slices a day; each one reads what the last did not
+    - cron: "17 15 * * *"
+    - cron: "47 19 * * *"   # about three hours before the nightly build (5pm Central)
     - cron: "43 6 * * 0"    # Sunday: look for sources at firms that had none, and new firms
   workflow_dispatch:
     inputs:
@@ -18,17 +34,20 @@ on:
 concurrency:
   group: firm-watch
   cancel-in-progress: false
-jobs:
+env:
+  SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+  SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+  PIPELINE_SECRET: ${{ secrets.PIPELINE_SECRET }}
+defaults:
   run:
+    working-directory: firm-watch
+jobs:
+  sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    defaults:
-      run:
-        working-directory: firm-watch
-    env:
-      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
-      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-      PIPELINE_SECRET: ${{ secrets.PIPELINE_SECRET }}
+    timeout-minutes: 15
+    outputs:
+      crawl: ${{ steps.what.outputs.crawl }}
+      discover: ${{ steps.what.outputs.discover }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,8 +56,46 @@ jobs:
           cache: npm
           cache-dependency-path: firm-watch/package-lock.json
       - run: npm ci
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
       - run: npm test
+      # On a push the backend deploy runs in parallel; give it time to publish the function.
+      - name: Wait for backend deploy
+        if: github.event_name == 'push'
+        run: sleep 240
+      - name: Sync watchlist
+        run: node src/seed.mjs
+      - name: Decide what this run does
+        id: what
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          JOB: ${{ github.event.inputs.job }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          crawl=true; discover=true
+          # The Sunday schedule and a discover run started by hand only look for sources.
+          if [ "$SCHEDULE" = "43 6 * * 0" ]; then crawl=false; fi
+          case "$JOB" in discover*) crawl=false ;; esac
+          # A crawl started by hand is only a crawl.
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$JOB" = "crawl" ]; then discover=false; fi
+          echo "crawl=$crawl" >> $GITHUB_OUTPUT; echo "discover=$discover" >> $GITHUB_OUTPUT
 
+  sites:
+    needs: sync
+    if: needs.sync.outputs.crawl == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: firm-watch/package-lock.json
+      - run: npm ci
       # Headless Chromium, only for the few firm sites that are blank until JavaScript runs.
       # If this fails the crawl still runs; those sites are just skipped as before.
       - name: Cache headless browser
@@ -49,35 +106,74 @@ jobs:
       - name: Install headless browser
         continue-on-error: true
         run: npx playwright install --with-deps chromium
+      - name: Read firm sites (shard ${{ matrix.shard }} of 4)
+        run: node src/crawl.mjs --render --phases sites --shard ${{ matrix.shard }}/4 --fresh-hours 5 --budget-min 40
 
-      # On a push the backend deploy runs in parallel; give it time to publish the function.
-      - name: Wait for backend deploy
-        if: github.event_name == 'push'
-        run: sleep 240
+  search:
+    needs: sync
+    if: needs.sync.outputs.crawl == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: firm-watch/package-lock.json
+      - run: npm ci
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
+      - name: Search Google News (phrases, firms, portfolio companies)
+        # A scheduled slice does not repeat searches another slice ran in the last 4 hours. A run a person starts always searches.
+        run: node src/crawl.mjs --phases sweep,gnews,platforms --budget-min 60 --search-fresh-hours ${{ github.event_name == 'schedule' && '4' || '0' }}
 
-      - name: Sync watchlist
-        run: node src/seed.mjs
-
-      # discover.mjs only visits firms that have not been checked, so on most days this is a no-op.
-      - name: Discover sources
-        if: github.event.inputs.job != 'crawl' || github.event_name != 'workflow_dispatch'
-        run: node src/discover.mjs --render ${{ github.event.inputs.job == 'discover-all' && '--all' || '' }} ${{ (github.event.schedule == '43 6 * * 0' || github.event.inputs.job == 'discover-retry') && '--retry' || '' }}
-
-      - name: Crawl
-        if: github.event.schedule != '43 6 * * 0' && !startsWith(github.event.inputs.job, 'discover')
-        run: node src/crawl.mjs --render
-
+  extras:
+    needs: sync
+    if: needs.sync.outputs.crawl == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: firm-watch/package-lock.json
+      - run: npm ci
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }
       # Compares each sponsor's portfolio page with yesterday's; new names go to the Editor's Desk.
       - name: Portfolio watch
-        if: github.event.schedule != '43 6 * * 0' && !startsWith(github.event.inputs.job, 'discover')
-        run: node src/portfolio.mjs ${{ github.event.schedule == '43 6 * * 0' && '--retry' || '' }}
-
+        continue-on-error: true
+        run: node src/portfolio.mjs
       # New borrowers in lower-middle-market BDCs' latest 10-Q/10-K: unannounced financings.
       - name: BDC filings watch
-        if: github.event.schedule != '43 6 * * 0' && !startsWith(github.event.inputs.job, 'discover')
         continue-on-error: true
         run: node src/bdc.mjs
 
+  discover:
+    needs: sync
+    if: needs.sync.outputs.discover == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: firm-watch/package-lock.json
+      - run: npm ci
+      - name: Cache headless browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('firm-watch/package-lock.json') }}
+      - name: Install headless browser
+        continue-on-error: true
+        run: npx playwright install --with-deps chromium
+      # discover.mjs only visits firms that have not been checked, so on most days this is a no-op.
+      - name: Discover sources
+        run: node src/discover.mjs --render ${{ github.event.inputs.job == 'discover-all' && '--all' || '' }} ${{ (github.event.schedule == '43 6 * * 0' || github.event.inputs.job == 'discover-retry') && '--retry' || '' }}
       - name: Keep the hand-off lists (LinkedIn pages, mailing-list forms, firms to review)
         if: always()
         uses: actions/upload-artifact@v4

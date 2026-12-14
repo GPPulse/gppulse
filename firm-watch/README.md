@@ -20,7 +20,8 @@ recently they did a deal (`watch_tier` 1 = last 12 months … 4 = none in 5 year
 | Crawl | `src/crawl.mjs` | Daily. Reads each news page or feed, keeps links the database has not seen, pulls the article text, queues deals, exits, fund closes and promotions for the classifier. Searches Google News for tier 1–2 firms. |
 | Database access | `supabase/functions/firm-watch` | The only way the crawler touches the database. Authenticated with `PIPELINE_SECRET`, like the pipeline. |
 | Email intake | `supabase/functions/inbound-email` | Resend calls it for mail sent to `watch@in.thegppulse.com`. Logs to `watch_inbox`; firm announcements also go to the classifier. |
-| Schedule | `.github/workflows/firm-watch.yml` | Daily crawl, Sunday retry of firms with no source, manual runs. |
+| Crawl plan | `src/plan.mjs` | Shards, reading order, the checkpoint and the deadline. |
+| Schedule | `.github/workflows/firm-watch.yml` | Three crawl slices a day (four site shards, one search job, one job for portfolio and BDC watch), Sunday retry of firms with no source, manual runs. |
 
 ## Deals nobody announces
 
@@ -97,3 +98,21 @@ Runs from `.github/workflows/tombstone-sweep.yml`, daily at 18:35 UTC.
 
 `node src/crawl.mjs --no-tombstones` leaves transactions pages to this job. The firm-watch workflow does not pass it yet, so both read them; the second to arrive finds nothing new.
 
+
+## How the crawl finishes
+
+From Dec 3 to Dec 14, 2026 the crawl was cancelled at its time limit on 10 of 12 runs, inside the
+per-firm Google News search, and because it saved only at the very end a cancelled run saved
+nothing. Since then:
+
+- **Shards.** `--shard 0/4` reads the quarter of the firms whose id hashes to 0. The workflow runs
+  four shards side by side. The Google News searches run in their own job.
+- **Order.** Firms with deals in the tracker in the last 90 days first, then by tier, then
+  whichever has waited longest.
+- **Checkpoint.** Every 120 firms (`--batch`) the new items are saved and the firms stamped
+  (`last_scraped_at`). `--fresh-hours 5` skips a firm stamped in the last five hours, so a second
+  run the same day carries on where the first stopped.
+- **Deadline.** `--budget-min` is the clock for the run. Each phase checks it, stops and saves.
+  A search phase also stops when Google answers 429 or eight searches in a row return nothing.
+- **Three slices a day.** GitHub starts scheduled jobs hours late. Whichever slices arrive, the
+  work is not repeated: sites by `--fresh-hours`, searches by `--search-fresh-hours`.

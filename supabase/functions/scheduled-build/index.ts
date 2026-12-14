@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { buildWindow, chicago, FRESH_HOURS, isSupabaseRun, nextStep, type Step, STEP_TIMEOUT_MS, TICK_BUDGET_MS, withFreshDraft } from "./logic.ts";
+import { buildWindow, chicago, FRESH_HOURS, isSupabaseRun, nextStep, type Step, STEP_TIMEOUT_MS, tickBudget, withFreshDraft } from "./logic.ts";
 
 // The nightly build, driven by pg_cron inside Supabase (public.trigger_scheduled_build).
 //
@@ -141,7 +141,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       else await supabase.from("pipeline_runs").update({ steps: [...steps, { name, status: "error", message: `backstop: no answer after ${maxTries} tries`, startedAt: at, completedAt: at }], success: false, completed_at: at }).eq("id", runId);
       continue;
     }
-    if (Date.now() - t0 > TICK_BUDGET_MS) break;
+    if (Date.now() - t0 > tickBudget(name)) break;
     attempts[name] = (attempts[name] ?? 0) + 1;
     await setState({ busy_until: new Date(Date.now() + STEP_TIMEOUT_MS + 45_000).toISOString(), attempts });
     ran.push(name);

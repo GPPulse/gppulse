@@ -10,6 +10,12 @@ export interface Step { name: string; status: string; message?: string; startedA
 const SCRAPES = ["scrape-rss", "scrape-form-d", "scrape-pe-sources", "scrape-industry-news", "scrape-people-moves"];
 export const FRESH_HOURS = 16;          // a draft newer than this is tonight's (or this morning's) draft
 export const TICK_BUDGET_MS = 35_000;   // start another step only inside this much of the tick
+// Classifier batches are short, so a tick may start them for longer. On Dec 13 the build
+// classified 22 batches (176 items) in 27 minutes, about 2.4 batches a tick. If a late batch
+// runs long the tick is cut off, the batch still finishes and logs itself, and busy_until
+// keeps the next tick off it.
+export const CLASSIFY_BUDGET_MS = 60_000;
+export const tickBudget = (step: string) => (step === "process-content" ? CLASSIFY_BUDGET_MS : TICK_BUDGET_MS);
 export const STEP_TIMEOUT_MS = 105_000; // stop waiting for one step after this; the step itself may carry on
 const MAX_GENERATE_TRIES = 3;
 const DESK = ["desk-report", "desk-write", "desk-edit", "desk-headline"];

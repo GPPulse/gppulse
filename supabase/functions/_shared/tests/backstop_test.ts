@@ -1,4 +1,4 @@
-import { buildWindow, holdReason, isSupabaseRun, nextStep, type Step, withFreshDraft } from "../../scheduled-build/logic.ts";
+import { buildWindow, holdReason, isSupabaseRun, nextStep, type Step, tickBudget, withFreshDraft } from "../../scheduled-build/logic.ts";
 
 const assertEquals = (a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`); };
 
@@ -74,4 +74,10 @@ Deno.test("a scheduled GitHub build holds back while Supabase builds, and never 
   assertEquals(holdReason({ freshDraft: false, backstop: { finished: false }, backstopRun: stalled, now }), null);
   assertEquals(isSupabaseRun(moving), true);
   assertEquals(isSupabaseRun({ steps: scrapes }), false);
+});
+
+Deno.test("a tick keeps starting classifier batches for longer than other steps", () => {
+  assertEquals(tickBudget("process-content"), 60_000);
+  assertEquals(tickBudget("generate-newsletter"), 35_000);
+  assertEquals(tickBudget("scrape-rss"), 35_000);
 });
