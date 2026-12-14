@@ -4,7 +4,11 @@
 # admin Pipeline tab shows the whole night as one run.
 #
 # Uses PIPELINE_SECRET (x-pipeline-secret header) so the service-role key never leaves Supabase.
-# GitHub cron is UTC and can lag by a few minutes; times are set 10 minutes early to absorb that.
+#
+# The evening build here is the FALLBACK. The primary trigger is Supabase's own scheduler
+# (pg_cron -> scheduled-build), which starts at 5pm Central (6pm in summer) and does not depend on
+# GitHub: GitHub started this cron 10 to 14 hours late on Dec 10 to Dec 14. A scheduled build
+# here first asks whether Supabase is building or has built tonight's draft, and holds back if so.
 name: Newsletter pipeline
 on:
   schedule:
@@ -20,7 +24,7 @@ on:
         description: "Rebuild even if a draft exists today (true/false)"
         default: "false"
       step:
-        description: "Run a single step instead (e.g. send-test, reprocess-form-d, scrape-rss, discover-sources, desk-report, desk-write, desk-edit, desk-headline)"
+        description: "Run a single step instead (e.g. send-test, reprocess-form-d, match-form-d, scrape-rss, discover-sources, desk-report, desk-write, desk-edit, desk-headline)"
         default: ""
       test_email:
         description: "For step=send-test: where to send the latest issue"
@@ -62,7 +66,7 @@ jobs:
           # A run a person starts may send at any hour. A scheduled run may not: GitHub has fired
           # the morning send cron in the evening, and the function holds a draft outside the morning.
           [ "$LATE_OK" = "true" ] && extra="\"late_ok\":true${extra:+,$extra}"
-          body="{\"mode\":\"step\",\"step\":\"$1\",\"run_id\":\"$RUN_ID\",\"run_mode\":\"$RUN_MODE\"${extra:+,$extra}}"
+          body="{\"mode\":\"step\",\"step\":\"$1\",${RUN_ID:+\"run_id\":\"$RUN_ID\",}\"run_mode\":\"$RUN_MODE\"${extra:+,$extra}}"
           code=$(curl -sS -o out.json -w '%{http_code}' --max-time 300 -X POST "$FN" \
             -H "Content-Type: application/json" -H "x-pipeline-secret: $SECRET" -H "Authorization: Bearer $ANON" -d "$body")
           echo "== $1 → HTTP $code"; head -c 1500 out.json; echo
@@ -72,6 +76,21 @@ jobs:
         env:
           RUN_ID: ${{ steps.mode.outputs.run_id }}
           RUN_MODE: ${{ steps.mode.outputs.mode }}
+
+      # Scheduled builds only. A run a person starts always builds.
+      - name: Ask whether tonight's build is already under way
+        id: hold
+        if: github.event_name == 'schedule' && steps.mode.outputs.mode == 'full'
+        env: { RUN_ID: "", RUN_MODE: "full" }
+        run: |
+          # If the question cannot be asked, build: the generator itself never makes a second draft.
+          if ./step.sh build-status; then hold=$(jq -r '.hold // ""' out.json); else hold=""; fi
+          echo "hold=$hold" >> $GITHUB_OUTPUT
+          case "$hold" in
+            building) echo "::notice::Supabase is building tonight's draft; this run does nothing." ;;
+            draft) echo "::notice::Tonight's draft exists; this run scrapes and classifies for tomorrow but does not draft or run the desk." ;;
+            *) echo "No draft and no build running; building here." ;;
+          esac
 
       - name: Single step
         if: github.event.inputs.step != ''
@@ -87,7 +106,7 @@ jobs:
           ./step.sh "${{ github.event.inputs.step }}" "$extra"
 
       - name: Scrape
-        if: github.event.inputs.step == '' && contains(fromJSON('["full","scrape"]'), steps.mode.outputs.mode)
+        if: github.event.inputs.step == '' && contains(fromJSON('["full","scrape"]'), steps.mode.outputs.mode) && steps.hold.outputs.hold != 'building'
         env: { RUN_ID: "${{ steps.mode.outputs.run_id }}", RUN_MODE: "${{ steps.mode.outputs.mode }}" }
         run: |
           # Weekly (Sunday) or on demand: find feeds for any firm newsrooms not yet discovered
@@ -96,12 +115,14 @@ jobs:
           fi
           ./step.sh scrape-rss || true
           ./step.sh scrape-form-d || true
+          # Older stored filings are matched to watchlist sponsors a few hundred a night until none are left.
+          for i in 1 2 3; do ./step.sh match-form-d || break; grep -q '"done":true' out.json && break; done
           ./step.sh scrape-pe-sources || true
           ./step.sh scrape-industry-news || true
           ./step.sh scrape-people-moves || true
 
       - name: Classify (loop until the queue is empty)
-        if: github.event.inputs.step == '' && contains(fromJSON('["full","scrape"]'), steps.mode.outputs.mode)
+        if: github.event.inputs.step == '' && contains(fromJSON('["full","scrape"]'), steps.mode.outputs.mode) && steps.hold.outputs.hold != 'building'
         env: { RUN_ID: "${{ steps.mode.outputs.run_id }}", RUN_MODE: "${{ steps.mode.outputs.mode }}" }
         run: |
           for i in $(seq 1 130); do
@@ -113,16 +134,27 @@ jobs:
           done
 
       - name: Draft the issue
-        if: github.event.inputs.step == '' && contains(fromJSON('["full","generate"]'), steps.mode.outputs.mode)
+        if: github.event.inputs.step == '' && contains(fromJSON('["full","generate"]'), steps.mode.outputs.mode) && steps.hold.outputs.hold == ''
         env: { RUN_ID: "${{ steps.mode.outputs.run_id }}", RUN_MODE: "${{ steps.mode.outputs.mode }}" }
         run: |
           # The weekly index goes first: Friday's week-in-review issue reads this week's narrative from it.
           ./step.sh generate-gp-index || true
           ./step.sh generate-newsletter "\"force\":${{ github.event.inputs.force || 'false' }}"
+          # Note now whether this run built a new draft; the desk steps below overwrite out.json.
+          new_draft=false
+          if jq -r '.step.message // ""' out.json | grep -q 'drafted' && ! jq -r '.step.message // ""' out.json | grep -q '"skipped":true'; then new_draft=true; fi
           # The writers' desk: report out the best deals, rewrite the Lede and takes from that reporting,
           # cut what repeats, pick the subject line. Each stage is optional. If one fails the draft
           # as it stood still goes out, so none of them may fail the run.
           for stage in desk-report desk-write desk-edit desk-headline; do ./step.sh "$stage" || echo "::warning::$stage did not finish; the draft stands as it was"; done
+          # Editor's preview: when this run built a new draft (not "already exists"), email it to the
+          # editor address after the desk has worked on it, so the draft is in the inbox the night before
+          # it sends. send-test with no address goes to the editor (CONFIG.replyTo). Never blocks the build.
+          if [ "$new_draft" = "true" ]; then
+            ./step.sh send-test || echo "draft preview email failed; the draft itself is fine"
+          else
+            echo "no new draft this run, so no preview email"
+          fi
 
       - name: Weekend Reading (Saturday)
         if: github.event.inputs.step == '' && steps.mode.outputs.mode == 'weekend'

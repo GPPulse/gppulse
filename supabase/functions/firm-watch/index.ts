@@ -9,7 +9,7 @@ import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 //
 // Body: { action, ... }
 //   seed        -> { firms: [...] } loads the watchlist from firm-watch/data/firms.json
-//   firms       -> watchlist rows the crawler needs
+//   firms       -> watchlist rows the crawler needs, each with recent_deals (tracker deals in 90 days)
 //   discovered  -> { firms: [{ id, news_url, feed_url, linkedin_url, signup_page, signup_provider, note }] }
 //   check       -> { urls: [...] } returns the ones not yet in scraped_content
 //   items       -> { items: [{ firm_id, url, title, content, published_at, source_name, category_hint, seen_only }] }
@@ -59,6 +59,18 @@ serve(async (req: Request): Promise<Response> => {
           rows.push(...(data ?? []));
           if ((data ?? []).length < 1000) break;
         }
+        // How many deals our tracker holds for each sponsor in the last 90 days. The crawler reads
+        // those firms first (firm-watch/src/plan.mjs). If the lookup fails the crawl still runs,
+        // ordered by tier alone.
+        try {
+          const nameKey = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+          const since = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+          const { data: deals, error: dealsErr } = await supabase.from("deals").select("sponsor").gte("announced_on", since).not("sponsor", "is", null).limit(5000);
+          if (dealsErr) throw new Error(dealsErr.message);
+          const recent = new Map<string, number>();
+          for (const d of (deals ?? []) as { sponsor: string }[]) recent.set(nameKey(d.sponsor), (recent.get(nameKey(d.sponsor)) ?? 0) + 1);
+          for (const r of rows as { name: string; recent_deals?: number }[]) r.recent_deals = recent.get(nameKey(r.name)) ?? 0;
+        } catch (e) { console.warn("firm-watch: recent deals not loaded", String(e)); }
         return json({ firms: rows, team_ready: columns !== base, signup_tracking: columns !== base });
       }
 
