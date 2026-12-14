@@ -464,6 +464,111 @@ export function extractTombstones(html, pageUrl) {
   return [...out.values()].map(({ key, ...rest }) => rest).slice(0, 200);
 }
 
+// The same deals read from a page's text instead of its markup. A rendered page handed back
+// as cleaned HTML can lose the blocks extractTombstones looks for; its text still has one deal
+// to a line. Links and images are reduced to their words first, so a logo's alt text counts.
+export function extractTombstonesText(text, pageUrl) {
+  const page = pageUrl.split('#')[0];
+  const out = new Map();
+  const lines = String(text || '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, ' $1 ').replace(/\[([^\]]*)\]\([^)]*\)/g, ' $1 ')
+    .split(/\n\s*\n|\n(?=[#>*\-|])/).map((l) => clean(l.replace(/^[#>*\-|\s]+/, '').replace(/[*_`|]+/g, ' ').replace(/\s*logo\b/gi, '')));
+  for (const line of lines) {
+    if (line.length < 25 || line.length > 320 || !DEAL_RE.test(line) || /\b(we|our|us)\b/i.test(line)) continue;
+    const title = line.replace(/\s*(view (details|transaction|case study)|read more|learn more|details)\s*$/i, '').slice(0, 220);
+    const key = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if ([...out.values()].some((o) => o.key === key)) continue;
+    const url = `${page}#t-${fnv(key)}`;
+    out.set(url, { url, title, date: parseDate(line.match(/\b(20\d{2}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4})\b/i)?.[0]), key });
+  }
+  return [...out.values()].map(({ key, ...rest }) => rest).slice(0, 200);
+}
+
+// Many banks post each closed deal as a picture of the tombstone, with no words on the page at
+// all. The picture cannot be read here, but its file name carries the company
+// ("World-Group-Tombstone-for-Website.png"), the upload folder carries the month it was posted
+// (/uploads/2026/06/), and the card usually links to the announcement. That is enough to know
+// a deal closed and where to read about it. `ref` is that link; `month` is YYYY-MM or null.
+const TOMB_IMG = /tombstone|transaction|closed[-_ ]?deal|deal[-_ ]?announce/i;
+const IMG_NOISE = /^(tombstone|tombstones|transaction|transactions|for|the|website|web|site|final|new|updated|update|copy|logo|image|img|deal|announcement|closed|scaled|rev|revised|version|v|thumb|thumbnail|small|large|sm|lg|png|jpg|jpeg|webp)$/i;
+export function imageDealName(src) {
+  let file;
+  try { file = decodeURIComponent(new URL(src, 'https://x.invalid/').pathname.split('/').pop() || ''); } catch { return null; }
+  const words = file.replace(/\.(png|jpe?g|webp|gif|avif)$/i, '').replace(/-\d{2,4}x\d{2,4}$/, '').split(/[-_\s.]+/)
+    .filter((w) => w && !IMG_NOISE.test(w) && !/^\d+$/.test(w) && !/^v\d+$/i.test(w) && !/^[a-f0-9]{8,}$/i.test(w));
+  const name = words.map((w) => (/[a-z]/.test(w) && /[A-Z]/.test(w)) || w.length <= 3 ? w : w[0].toUpperCase() + w.slice(1)).join(' ').trim();
+  return name.length >= 3 && name.length <= 60 && /[a-z]/i.test(name) ? name : null;
+}
+const imageMonth = (src) => { const m = String(src).match(/\/(20\d{2})\/(0[1-9]|1[0-2])\//); return m ? `${m[1]}-${m[2]}` : null; };
+
+function imageTombstone(fig, pageUrl, out) {
+  const { src, alt = '', hint = '', href = null } = fig;
+  if (!src || /^data:/i.test(src) || !TOMB_IMG.test(`${src} ${alt} ${hint}`)) return;
+  const name = clean(alt).replace(/\s*(tombstone|logo)\s*$/i, '').length >= 3 && !TOMB_IMG.test(alt) ? clean(alt).replace(/\s*(tombstone|logo)\s*$/i, '') : imageDealName(src);
+  if (!name) return;
+  let ref = null;
+  if (href) { try { const u = new URL(href, pageUrl); if (/^https?:$/.test(u.protocol) && !SKIP_PATH.test(u.href) && u.href.split('#')[0].replace(/\/$/, '') !== pageUrl.split('#')[0].replace(/\/$/, '')) ref = u.href; } catch { /* no usable link */ } }
+  const said = ref ? titleFromSlug(ref).replace(/(\s\d{5,})+$/, '') : null;
+  const key = name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const url = `${pageUrl.split('#')[0]}#t-${fnv(`img ${key}`)}`;
+  if (!out.has(url)) out.set(url, { url, title: said && said.length >= 20 ? `${name}: ${said}`.slice(0, 220) : `${name}: transaction closed`, date: null, month: imageMonth(src), ref, image: true });
+}
+
+export function extractImageTombstones(html, pageUrl) {
+  const $ = cheerio.load(html);
+  $('nav, header, footer, script, style, noscript, form, [role="navigation"], .menu, .nav, .footer, .header').remove();
+  const out = new Map();
+  $('img').each((_, el) => {
+    const img = $(el);
+    const src = [img.attr('data-src'), img.attr('data-lazy-src'), (img.attr('srcset') || img.attr('data-srcset') || '').split(/[\s,]+/)[0], img.attr('src')].find((v) => v && !/^data:/i.test(v));
+    if (!src) return;
+    // A logo inside a tombstone that is written out in words is part of that deal, not a deal of its own.
+    for (let up = img.parent(), n = 0; up.length && n < 3 && up[0].tagName !== 'body'; up = up.parent(), n++) {
+      const t = clean(up.text());
+      if (t.length >= 25 && t.length <= 320 && DEAL_RE.test(t)) return;
+    }
+    // The card is the largest block around the picture that holds no other picture.
+    let card = img;
+    for (let up = img.parent(), n = 0; up.length && n < 4 && up.find('img').length === 1 && up[0].tagName !== 'body'; up = up.parent(), n++) card = up;
+    const hint = [card.attr('class'), img.attr('class'), img.parent().attr('class')].filter(Boolean).join(' ');
+    const a = img.closest('a[href]').length ? img.closest('a[href]') : card.find('a[href]').first();
+    let abs = null; try { abs = new URL(src, pageUrl).href; } catch { return; }
+    imageTombstone({ src: abs, alt: img.attr('alt') || '', hint, href: a.length ? a.attr('href') : null }, pageUrl, out);
+  });
+  return [...out.values()].slice(0, 200);
+}
+
+/** The same from a page's text form: a picture, then (optionally) the link that follows it. */
+export function extractImageTombstonesText(text, pageUrl) {
+  const out = new Map();
+  const re = /!\[([^\]]*)\]\(([^)\s]+)[^)]*\)(?:\s*\n?\s*\[[^\]]*\]\(([^)\s]+)[^)]*\))?/g;
+  for (const m of String(text || '').matchAll(re)) imageTombstone({ src: m[2], alt: m[1], href: m[3] || null }, pageUrl, out);
+  return [...out.values()].slice(0, 200);
+}
+
+// ---------- rendering through Apify ----------
+// Some transaction pages draw their deals with script after the page loads. Apify's Web Fetch
+// loads the page in a browser on its side and returns what a visitor would see. It is used
+// only on pages that already answered our own crawler: a page that refused us is left alone,
+// and robots.txt is checked by the caller exactly as for a plain read.
+export const APIFY_FETCH = 'https://web-fetch.apify.actor/';
+export async function apifyFetch(url, { token = process.env.APIFY_TOKEN, wait = 4000, timeout = 90000, fetchImpl = fetch } = {}) {
+  if (!token) return { ok: false, status: 0, url, type: '', body: '', error: 'APIFY_TOKEN not set' };
+  try {
+    const res = await fetchImpl(APIFY_FETCH, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ url, formats: ['html', 'markdown'], wait }), signal: AbortSignal.timeout(timeout),
+    });
+    if (!res.ok) return { ok: false, status: res.status, url, type: '', body: '', error: `apify http ${res.status}` };
+    const j = await res.json();
+    const status = Number(j?.fetch?.httpStatusCode ?? 0);
+    const body = String(j?.html || '').slice(0, 2_000_000), markdown = String(j?.markdown || '').slice(0, 500_000);
+    return { ok: status >= 200 && status < 300 && Boolean(body || markdown), status, url: j?.fetch?.loadedUrl || j?.url || url, type: 'text/html', body, markdown, rendered: true, via: 'apify' };
+  } catch (err) {
+    return { ok: false, status: 0, url, type: '', body: '', error: String(err?.name || err).slice(0, 80) };
+  }
+}
+
 // ---------- portfolio pages ----------
 
 const NOT_A_COMPANY = /^(portfolio|current|realized|exited|active|prior|past|all|view|learn|read|more|industr|sector|filter|our|home|about|team|contact|news|investments?|companies|status|website|visit|search|menu|close|back|next|previous|select|show|load|see|click|skip|privacy|terms|careers?|login|log in|subscribe|follow|share|linkedin|twitter|facebook|criteria|strategy|approach|overview|headquarters|year|acquired|invested|sold|platform|add-?on|category|type|fund|page|image|photo|icon|logo|arrow|placeholder)\b/i;

@@ -23,9 +23,9 @@ const GUESS_FEEDS = ['/feed/', '/rss.xml', '/news/feed/', '/feed.xml', '/atom.xm
 const GUESS_SITEMAPS = ['/sitemap.xml', '/wp-sitemap.xml', '/sitemap_index.xml'];
 const ARTICLE_SITEMAP = /post|news|press|article|blog|insight|announcement/i;
 // Advisors and lenders list closed deals on a page of their own.
-const GUESS_DEALS = ['/transactions', '/our-transactions', '/recent-transactions', '/closed-transactions', '/deals', '/experience', '/portfolio', '/investments', '/track-record'];
-const DEALS_TEXT = /^(recent |our |closed |select(ed)? )?(transactions|deals|tombstones|track record|experience|portfolio|investments|closings)$/i;
-const DEALS_PATH = /\/(transactions?|deals?|tombstones|experience|track-record|closed|closings|portfolio|investments)/i;
+export const GUESS_DEALS = ['/transactions', '/our-transactions', '/recent-transactions', '/closed-transactions', '/deals', '/experience', '/portfolio', '/investments', '/track-record'];
+export const DEALS_TEXT = /^(recent |our |closed |select(ed)? )?(transactions|deals|tombstones|track record|experience|portfolio|investments|closings)$/i;
+export const DEALS_PATH = /\/(transactions?|deals?|tombstones|experience|track-record|closed|closings|portfolio|investments)/i;
 
 export async function discoverFirm(firm, { renderJs = false } = {}) {
   const out = { slug: firm.slug, checked: new Date().toISOString().slice(0, 10), status: 'ok', home: null, feeds: [], pages: [], deals: null, linkedin: null, signup: null };

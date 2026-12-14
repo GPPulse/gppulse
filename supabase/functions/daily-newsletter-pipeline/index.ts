@@ -17,7 +17,7 @@ import { inSendWindow, SEND_WINDOW } from "../_shared/issue-day.ts";
 //     Legacy single-call orchestration for the admin "Run pipeline" button. Fine for
 //     small queues; for a full nightly build prefer the step mode.
 //
-// Steps: discover-sources · scrape-rss · scrape-form-d · scrape-pe-sources · scrape-industry-news · scrape-people-moves ·
+// Steps: discover-sources · scrape-rss · scrape-form-d · match-form-d · scrape-pe-sources · scrape-industry-news · scrape-people-moves ·
 //        process-content · generate-newsletter · desk-report · desk-write · desk-edit · desk-headline ·
 //        generate-gp-index · send-newsletter · send-deal-alerts ·
 //        social-generate · social-post
@@ -91,6 +91,8 @@ serve(async (req: Request): Promise<Response> => {
       case "scrape-rss": return finish(await call(supabaseUrl, serviceKey, "scrape-rss"));
       case "scrape-form-d": return finish(await call(supabaseUrl, serviceKey, "scrape-form-d"));
       case "reprocess-form-d": return finish(await call(supabaseUrl, serviceKey, "scrape-form-d", { reprocess: true }));
+      // Filings stored before the matcher existed: re-read a batch and match it to watchlist sponsors.
+      case "match-form-d": return finish(await call(supabaseUrl, serviceKey, "scrape-form-d", { rematch: true, limit: Number(body.limit) || 100 }));
       case "scrape-pe-sources": return finish(await call(supabaseUrl, serviceKey, "scrape-pe-sources", { limit: 15 }));
       case "scrape-industry-news": return finish(await call(supabaseUrl, serviceKey, "scrape-industry-news"));
       case "scrape-people-moves": return finish(await call(supabaseUrl, serviceKey, "scrape-people-moves"));
