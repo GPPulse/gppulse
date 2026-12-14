@@ -119,10 +119,21 @@ jobs:
           # The weekly index goes first: Friday's week-in-review issue reads this week's narrative from it.
           ./step.sh generate-gp-index || true
           ./step.sh generate-newsletter "\"force\":${{ github.event.inputs.force || 'false' }}"
+          # Note now whether this run built a new draft; the desk steps below overwrite out.json.
+          new_draft=false
+          if jq -r '.step.message // ""' out.json | grep -q 'drafted' && ! jq -r '.step.message // ""' out.json | grep -q '"skipped":true'; then new_draft=true; fi
           # The writers' desk: report out the best deals, rewrite the Lede and takes from that reporting,
           # cut what repeats, pick the subject line. Each stage is optional. If one fails the draft
           # as it stood still goes out, so none of them may fail the run.
           for stage in desk-report desk-write desk-edit desk-headline; do ./step.sh "$stage" || echo "::warning::$stage did not finish; the draft stands as it was"; done
+          # Editor's preview: when this run built a new draft (not "already exists"), email it to the
+          # editor address after the desk has worked on it, so the draft is in the inbox the night before
+          # it sends. send-test with no address goes to the editor (CONFIG.replyTo). Never blocks the build.
+          if [ "$new_draft" = "true" ]; then
+            ./step.sh send-test || echo "draft preview email failed; the draft itself is fine"
+          else
+            echo "no new draft this run, so no preview email"
+          fi
 
       - name: Weekend Reading (Saturday)
         if: github.event.inputs.step == '' && steps.mode.outputs.mode == 'weekend'
