@@ -13,6 +13,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+        env:
+          ANONYMITY_NAMES: ${{ secrets.ANONYMITY_NAMES }}
       - run: npm run build
         env:
           VITE_SUPABASE_URL: https://example.supabase.co

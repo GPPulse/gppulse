@@ -7,7 +7,7 @@
 // when it belongs to a mailing-list service or to the firm itself (confirm.ts).
 //
 // Forwards: a firm email forwarded from one of the editors' own inboxes (WATCH_FORWARDERS,
-// comma-separated addresses or @domains; default cschlotman@littlejohncapital.com) is credited
+// comma-separated addresses or @domains; when unset, the admin's sign-in address) is credited
 // to the firm that originally sent it. Forwards from anyone else are logged but never treated
 // as firm mail, so nobody can put words in a firm's mouth by mailing the inbox.
 //
@@ -18,9 +18,15 @@
 import { mayAutoConfirm, openConfirmLink } from "./confirm.ts";
 import { cleanSubject, findForwarded } from "./forwarded.ts";
 import { cleanUrl, extractReads, pageFacts, publisherFromHost, resolve } from "../_shared/reading.ts";
+import { CONFIG } from "../_shared/config.ts";
+import { deskAction } from "./desk.ts";
+import { adminAddress, editorInbox } from "../_shared/inbox.ts";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
-const forwarders = (env("WATCH_FORWARDERS") || "cschlotman@littlejohncapital.com").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+const list = (v: string) => v.toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+// No address is written in the repo: the editors' inboxes come from secrets, or from the admin's
+// sign-in address when WATCH_FORWARDERS is not set (filled in on the first request).
+const forwarders: string[] = list(env("WATCH_FORWARDERS"));
 const isForwarder = (addr: string) => forwarders.some((f) => (f.startsWith("@") ? addr.endsWith(f) : addr === f));
 // Weekend Reading: mail to this address is a digest of long reads. It is accepted from the editors
 // (a forward, by hand or by an inbox rule) and from the senders named in READING_SENDERS
@@ -30,7 +36,12 @@ const readingSenders = env("READING_SENDERS").toLowerCase().split(",").map((s) =
 const isReadingSender = (addr: string) => readingSenders.some((f) => (f.startsWith("@") ? addr.endsWith(f) : addr === f));
 // An inbox rule that forwards automatically keeps the letter's own From line. Gmail and Outlook
 // record whose rule sent it on in X-Forwarded-For; when that names an editor, the mail is accepted.
-const readingForwarders = [...forwarders, ...(env("READING_FORWARDERS") || "schlotmanc4@gmail.com").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean)];
+const readingForwarders: string[] = [...forwarders, ...list(env("READING_FORWARDERS"))];
+async function loadForwarders() {
+  if (forwarders.length) return;
+  const a = (await adminAddress())?.toLowerCase();
+  if (a && !forwarders.includes(a)) { forwarders.push(a); readingForwarders.push(a); }
+}
 export const autoForwardedBy = (headers: Record<string, unknown> | null | undefined): string | null => {
   const raw = Object.entries(headers ?? {}).filter(([k]) => /^x-forwarded-(for|to)$|^x-ms-exchange-inbox-rules-loop$/i.test(k)).map(([, v]) => String(v).toLowerCase()).join(" ");
   return readingForwarders.find((f) => !f.startsWith("@") && raw.includes(f)) ?? null;
@@ -69,6 +80,7 @@ async function db(path: string, init: RequestInit = {}) {
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
+  await loadForwarders();
   if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
   const body = await req.text();
   if (!(await verifySvix(req, body))) return new Response("bad signature", { status: 401 });
@@ -96,6 +108,32 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // Weekend Reading intake. Only links are kept: resolved to the page they land on, with that
   // page's own title and publisher. Nothing from the digest's text is stored.
   const toList: string[] = [email.to, email.headers?.to, event.data?.to].flat().filter(Boolean).map((t: unknown) => String(t).toLowerCase());
+  // The desk address (the letter's reply-to): a reader's reply or tip is passed on to the editor,
+  // an unsubscribe request sent by mail is honored, and auto-replies are dropped. None of it
+  // goes to the classifier.
+  const desk = CONFIG.replyTo.toLowerCase();
+  if (toList.some((t) => t.includes(desk))) {
+    const action = deskAction({ from: envelope, subject, headers: email.headers ?? {} });
+    const inbox = await editorInbox();
+    if (action === "unsubscribe") {
+      await db(`subscribers?email=eq.${encodeURIComponent(envelope)}&status=eq.active`, { method: "PATCH", body: JSON.stringify({ status: "unsubscribed", unsubscribed_at: new Date().toISOString() }) });
+    } else if (action === "forward" && !/@in\.thegppulse\.com$/i.test(inbox)) {
+      const r = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        // Resend retries a webhook it did not get an answer to; the key keeps a retry from mailing twice.
+        headers: { authorization: `Bearer ${env("RESEND_API_KEY").trim()}`, "content-type": "application/json", "idempotency-key": `desk-${messageId}`.slice(0, 250) },
+        body: JSON.stringify({
+          from: CONFIG.from, to: [inbox], reply_to: envelope,
+          subject: `Reader: ${subject}`.slice(0, 200),
+          text: `From: ${display ? `${display} ` : ""}<${envelope}>\nReply to this email to answer them directly.\n\n${fullText.slice(0, 20000)}`,
+          tags: [{ name: "kind", value: "desk" }],
+        }),
+      });
+      if (!r.ok) return new Response(`desk forward failed: ${r.status}`, { status: 502 }); // Resend retries
+    }
+    return new Response(JSON.stringify({ ok: true, desk: action }), { headers: { "content-type": "application/json" } });
+  }
+
   // Anything else sent there (Gmail's forwarding-verification code, a stranger) falls through
   // to the ordinary log below, where the editor can see it.
   const readingOk = isForwarder(envelope) || readingForwarders.includes(envelope) || isReadingSender(envelope) || Boolean(autoForwardedBy(email.headers));
