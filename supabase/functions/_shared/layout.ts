@@ -1,0 +1,420 @@
+// How an issue is laid out, worked out once and shared by the email (email.ts) and the web
+// issue page (src/components/issue/IssueView.tsx). Nothing here touches the network or the
+// DOM: it takes the stored issue and returns the rundown, the deal ledger, the people table
+// and the fund ledger as plain data. Every line is built from fields already in the issue;
+// when a field is missing the line is shorter, never padded.
+
+import { Article, DEAL_TYPE_LABEL, DealRow, FUND_STATUS_LABEL, FundRow, MarketQuote, NewsletterContentV2 } from "./content.ts";
+
+const clean = (s: string | null | undefined): string => (s ?? "").replace(/\s+/g, " ").trim();
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const endStop = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
+
+/** $26.6M stays $26.6M (the shared formatter rounds it to $27M); $1,250M reads $1.3B. */
+export function money(m: number | null | undefined): string {
+  if (m === null || m === undefined || Number.isNaN(Number(m))) return "";
+  const n = Number(m);
+  if (n >= 1000) return `$${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}B`;
+  return `$${n < 100 && !Number.isInteger(n) ? n.toFixed(1) : Math.round(n)}M`;
+}
+
+/** Where a recommended read ran, without our feed's own label: "GlobeNewswire — keyword private equity (27)" reads "GlobeNewswire". */
+export const publisher = (source: string | null | undefined): string => clean(clean(source).split(/\s+[\u2014\u2013|]\s+/)[0].replace(/\s*\(\d+\)$/, ""));
+
+// ---- index strip ---------------------------------------------------------------
+
+export interface QuoteCell { name: string; price: string; delta: string; up: boolean; flat: boolean }
+
+export function quoteCells(quotes: MarketQuote[] | null | undefined): QuoteCell[] {
+  return (quotes ?? []).slice(0, 6).filter((q) => q && typeof q.price === "number").map((q) => {
+    const rate = q.unit === "percent" || q.unit === "bps";
+    const change = Number(q.change) || 0;
+    const pct = Number(q.changePercent) || 0;
+    const bps = Math.round(change * 100);
+    const price = rate ? `${q.price.toFixed(2)}%` : q.price.toLocaleString("en-US", { maximumFractionDigits: q.price >= 1000 ? 0 : 2 });
+    const sign = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "");
+    const delta = rate ? `${sign(bps)}${Math.abs(bps)} bps` : `${sign(pct)}${Math.abs(pct).toFixed(2)}%`;
+    return { name: q.name, price, delta, up: rate ? bps >= 0 : pct >= 0, flat: rate ? bps === 0 : pct === 0 };
+  });
+}
+
+// ---- deals ---------------------------------------------------------------------
+
+/** Names a summary may use for the target: as stored, without a parenthetical, without "Inc." */
+function targetNames(target: string): string[] {
+  const a = clean(target);
+  const b = clean(a.replace(/\s*\(.*?\)/g, ""));
+  const c = clean(b.replace(/,?\s+(inc|llc|l\.?p|ltd|corp|co)\.?$/i, ""));
+  return [...new Set([a, b, c])].filter((n) => n.length >= 3).sort((x, y) => y.length - x.length);
+}
+
+const MAX_DESC_WORDS = 9;
+const TAIL = /\s+(and|or|of|for|the|a|an|in|with|to|its|that|which|&)$/i;
+
+/** Cut a clause lifted from a summary down to a short description of a business. */
+function trimDesc(raw: string): string | null {
+  let s = clean(raw).replace(/^(?:a|an|the)\s+/i, "");
+  const end = s.search(/\.(?=\s+[A-Z]|\s*$)|;|\s[-–—]\s/);
+  if (end >= 0) s = s.slice(0, end);
+  // A comma that opens a new clause ends the description; a comma in a list or a place name does not.
+  s = s.replace(/,\s+(?:which|who|to|as|and its|with|in a|via|after|before|announced|closed|financed|led|backed|[a-z]+ing)\b.*$/, "");
+  const words = s.split(" ");
+  if (words.length > MAX_DESC_WORDS) {
+    let cut = -1;
+    for (const m of s.matchAll(/\s+(?:for|with|that|which|who|serving|offering|providing|receiving|based|headquartered|founded|across|around|throughout|to)\s+/g)) {
+      const n = s.slice(0, m.index).split(" ").length;
+      if (n >= 2 && n <= MAX_DESC_WORDS) cut = m.index ?? -1;
+    }
+    s = cut > 0 ? s.slice(0, cut) : words.slice(0, MAX_DESC_WORDS).join(" ");
+    while (TAIL.test(s)) s = s.replace(TAIL, "");
+  }
+  s = s.replace(/[,:]$/, "").trim();
+  return s.split(" ").length >= 2 && s.length <= 90 ? s : null;
+}
+
+/**
+ * What the target does, in a few words. Uses `target_desc` when the desk supplied one;
+ * otherwise lifts the clause after the target's name in the summary ("…acquired Acme, a
+ * distributor of garage door parts for…") or just before it ("…acquired microphone maker Acme").
+ * Returns null when the summary has no such clause: the ledger then prints the summary itself.
+ */
+export function targetDesc(d: Pick<DealRow, "target" | "summary"> & { target_desc?: string | null }): string | null {
+  if (clean(d.target_desc)) return clean(d.target_desc);
+  const s = clean(d.summary);
+  if (!s) return null;
+  for (const name of targetNames(d.target)) {
+    const i = s.toLowerCase().indexOf(name.toLowerCase());
+    if (i < 0) continue;
+    const after = s.slice(i + name.length).match(/^(?:\s+[A-Z][\w&.'-]*){0,3},\s+((?:an?|the|which)\s+.+)$/);
+    if (after) {
+      const t = trimDesc(after[1].replace(/^which\s+/i, ""));
+      if (t) return t;
+    }
+    const before = s.slice(0, i).match(/\b(?:acquired|acquires|bought|buys|purchased|sold|sells|backed|recapitalized)\s+((?:[a-z0-9][\w&.'-]*\s+){2,7})$/);
+    if (before && !/\b(stake|investment|interest|majority|minority|control|combination|acquisition|assets|portfolio)\b/i.test(before[1]) && !/\b(in|of|to|from|with|the|a|an|its)\s*$/i.test(before[1])) {
+      const t = trimDesc(before[1]);
+      if (t) return t;
+    }
+    return null;
+  }
+  return null;
+}
+
+const SELLER: Record<string, string> = { founder: "Founder seller", family: "Family seller", sponsor: "Sponsor seller", corporate: "Corporate carve-out", management: "Management seller" };
+
+const shortDay = (ymd: string) => {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+};
+
+/** The data line under a deal: sector, state, seller, disclosed figures, advisors, lender. Blanks are skipped. */
+export function dealData(d: DealRow, opts: { sector?: boolean } = {}): string[] {
+  const seller = clean(d.seller_type).toLowerCase();
+  const first = d.first_seen ? shortDay(d.first_seen) : "";
+  return [
+    opts.sector === false || /^other$/i.test(clean(d.sector)) ? "" : clean(d.sector),
+    clean(d.hq_state),
+    seller && seller !== "unknown" ? SELLER[seller] ?? `${seller[0].toUpperCase()}${seller.slice(1)} seller` : "",
+    d.enterprise_value_millions ? `EV ${money(d.enterprise_value_millions)}` : "",
+    d.ebitda_millions ? `EBITDA ${money(d.ebitda_millions)}` : "",
+    d.ev_ebitda_multiple ? `${Number(d.ev_ebitda_multiple).toFixed(1)}x EV/EBITDA` : "",
+    clean(d.advisors) ? `Advisors: ${clean(d.advisors)}` : "",
+    clean(d.lender) ? `Lender: ${clean(d.lender)}` : "",
+    first ? `First here ${first}` : "",
+  ].filter(Boolean);
+}
+
+function verbFor(d: DealRow): string {
+  switch (d.deal_type) {
+    case "add-on": return "adds";
+    case "growth": return "invests in";
+    case "recap": return "recapitalizes";
+    case "exit": {
+      // Some exits are stored under the buying sponsor. Say "exits" only when the sponsor is the one leaving.
+      const s = clean(d.summary).toLowerCase();
+      const sponsor = clean(d.sponsor).toLowerCase();
+      return sponsor && s.startsWith(sponsor) && /^\s+(has\s+)?(acquired|acquires|bought|buys|purchased)\b/.test(s.slice(sponsor.length)) ? "buys" : "exits";
+    }
+    default: return "buys";
+  }
+}
+
+export interface LedgerEntry {
+  deal: DealRow;
+  /** The sponsor. Empty inside a block that already names it. */
+  buyer: string;
+  /** The platform an add-on was made through, when there is one. */
+  via: string | null;
+  verb: string;
+  target: string;
+  /** What the target does, in a few words; null when the summary gave none. */
+  desc: string | null;
+  /** The summary sentence, printed only when there is no short description. */
+  note: string | null;
+  /** Platform, Add-on, Exit, Growth... */
+  type: string;
+  data: string[];
+  take: string | null;
+  /** Detail box lines: the lead deal and scoops only. */
+  file: string[];
+  lead: boolean;
+}
+
+export interface LedgerBlock {
+  /** "sponsor": several add-ons by one sponsor. "sector": Friday's deals grouped by sector. */
+  kind: "plain" | "sponsor" | "sector";
+  heading: string | null;
+  entries: LedgerEntry[];
+}
+
+export type GroupKey = "platforms" | "addons" | "exits";
+export interface LedgerGroup { key: GroupKey; label: string; count: number; blocks: LedgerBlock[] }
+
+const GROUP_OF: Record<string, GroupKey> = { "add-on": "addons", exit: "exits" };
+const NOT_DISCLOSED = /[;,]?\s*(the )?(financial )?terms (of the (deal|transaction) )?(were|are) not disclosed\.?\s*$/i;
+// Sector blocks start at this many deals in a Friday group; below it the sector sits on the data line.
+const SECTOR_BLOCKS_FROM = 6;
+
+function entry(d: DealRow, o: { buyer?: boolean; sector?: boolean } = {}): LedgerEntry {
+  const desc = targetDesc(d);
+  const summary = clean(d.summary).replace(NOT_DISCLOSED, ".");
+  const platform = clean(d.platform);
+  return {
+    deal: d,
+    buyer: o.buyer === false ? "" : clean(d.sponsor),
+    via: d.deal_type === "add-on" && platform ? platform : null,
+    verb: verbFor(d),
+    target: clean(d.target),
+    desc,
+    note: desc || !summary ? null : summary,
+    type: DEAL_TYPE_LABEL[d.deal_type] ?? "Deal",
+    data: dealData(d, { sector: o.sector }),
+    take: clean(d.editor_take) || null,
+    file: d.featured || d.below_radar ? (d.file ?? []).map(clean).filter(Boolean) : [],
+    lead: !!d.featured,
+  };
+}
+
+function bySector(deals: DealRow[]): LedgerBlock[] {
+  const buckets = new Map<string, DealRow[]>();
+  for (const d of deals) {
+    const k = clean(d.sector) || "Other";
+    buckets.set(k, [...(buckets.get(k) ?? []), d]);
+  }
+  return [...buckets.entries()]
+    .sort((a, b) => Number(a[0] === "Other") - Number(b[0] === "Other") || b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .map(([sector, list]) => ({ kind: "sector" as const, heading: sector, entries: list.map((d) => entry(d, { sector: false })) }));
+}
+
+/**
+ * The deal ledger: platforms (with growth, recaps and carve-outs), add-ons, exits. Order within
+ * a group is the issue's own. A sponsor with several add-ons gets one block; on Fridays a long
+ * group is split by sector.
+ */
+export function dealGroups(deals: DealRow[] | null | undefined, weekly = false): LedgerGroup[] {
+  const all = (deals ?? []).filter((d) => d && clean(d.sponsor) && clean(d.target));
+  const of = (k: GroupKey) => all.filter((d) => (GROUP_OF[d.deal_type] ?? "platforms") === k);
+  const plain = (list: DealRow[]): LedgerBlock[] =>
+    !list.length ? [] : weekly && list.length >= SECTOR_BLOCKS_FROM ? bySector(list) : [{ kind: "plain", heading: null, entries: list.map((d) => entry(d)) }];
+
+  const platforms = of("platforms");
+  const addons = of("addons");
+  const exits = of("exits");
+
+  const sponsors = new Map<string, DealRow[]>();
+  for (const d of addons) {
+    const k = clean(d.sponsor).toLowerCase();
+    sponsors.set(k, [...(sponsors.get(k) ?? []), d]);
+  }
+  const serial = [...sponsors.values()].filter((l) => l.length > 1);
+  const serialSet = new Set(serial.flat());
+  const addonBlocks: LedgerBlock[] = [
+    ...serial.map((list) => ({ kind: "sponsor" as const, heading: clean(list[0].sponsor), entries: list.map((d) => entry(d, { buyer: false })) })),
+    ...plain(addons.filter((d) => !serialSet.has(d))),
+  ];
+
+  const onlyPlatforms = platforms.every((d) => d.deal_type === "platform");
+  const groups: LedgerGroup[] = [
+    { key: "platforms", label: onlyPlatforms ? "Platforms" : "Platforms and new investments", count: platforms.length, blocks: plain(platforms) },
+    { key: "addons", label: "Add-ons", count: addons.length, blocks: addonBlocks },
+    { key: "exits", label: "Exits", count: exits.length, blocks: plain(exits) },
+  ];
+  return groups.filter((g) => g.count > 0);
+}
+
+/** "Peak Rock Capital buys Action Industries, distributor of garage door components." */
+export function dealSentence(d: DealRow): string {
+  const e = entry(d);
+  const who = e.via ? `${e.via} (${e.buyer})` : e.buyer;
+  const price = d.enterprise_value_millions ? ` EV ${money(d.enterprise_value_millions)}.` : "";
+  return `${endStop(`${who} ${e.verb} ${e.target}${e.desc ? `, ${e.desc}` : ""}`)}${price}`;
+}
+
+// ---- funds ---------------------------------------------------------------------
+
+export interface FundEntry {
+  fund: FundRow;
+  firm: string;
+  name: string;
+  /** Strategy and headquarters, when known. `firm` is empty when the fund's name already opens with it. */
+  sub: string;
+  /** "$270M": raised when known, otherwise the target. */
+  amount: string;
+  /** "of $175M target", or "target" when only the target is known. */
+  against: string;
+  status: string;
+  /** "54% over target" when the raise beat it. */
+  over: string;
+}
+
+const pctOver = (f: FundRow) => (f.raised_millions && f.target_millions && f.raised_millions > f.target_millions ? Math.round((f.raised_millions / f.target_millions - 1) * 100) : 0);
+
+export function fundLedger(funds: FundRow[] | null | undefined): FundEntry[] {
+  const seen = new Set<string>();
+  return (funds ?? []).filter((f) => {
+    if (!f || !(clean(f.firm) || clean(f.fund_name))) return false;
+    const k = `${clean(f.firm)}|${clean(f.fund_name)}`.toLowerCase();
+    return seen.has(k) ? false : !!seen.add(k);
+  }).map((f) => {
+    const over = pctOver(f);
+    const firm = clean(f.firm), name = clean(f.fund_name);
+    return {
+      fund: f,
+      firm: !name || name.toLowerCase().startsWith(firm.toLowerCase()) ? "" : firm,
+      name: name || firm,
+      // A strategy may carry a note on where the row came from ("per Form D"); that never prints.
+      sub: [clean(clean(f.strategy).replace(/\s*\((?:per|via|from)\s[^)]*\)/gi, "")), clean(f.headquarters)].filter(Boolean).join(" \u00b7 "),
+      amount: f.raised_millions ? money(f.raised_millions) : f.target_millions ? money(f.target_millions) : "",
+      against: f.raised_millions && f.target_millions ? `of ${money(f.target_millions)} target` : !f.raised_millions && f.target_millions ? "target" : "",
+      status: FUND_STATUS_LABEL[f.status] ?? "Update",
+      over: over > 0 ? `${over}% over target` : "",
+    };
+  });
+}
+
+export function fundSentence(f: FundRow): string {
+  const firm = clean(f.firm), fund = clean(f.fund_name);
+  const name = !fund ? firm : !firm || fund.toLowerCase().startsWith(firm.split(" ")[0].toLowerCase()) ? fund : `${fund} (${firm})`;
+  const raised = f.raised_millions ? money(f.raised_millions) : "";
+  const target = f.target_millions ? money(f.target_millions) : "";
+  const over = pctOver(f);
+  if (f.status === "final_close" || f.status === "oversubscribed") {
+    if (!raised) return `${name} holds its final close.`;
+    return `${name} closes at ${raised}${over > 0 ? `, ${over}% over its ${target} target` : target ? ` against a ${target} target` : ""}.`;
+  }
+  if (f.status === "first_close") return `${name} holds a first close${raised ? ` at ${raised}` : ""}${target ? ` toward ${target}` : ""}.`;
+  if (f.status === "launched") return `${name} is in market${target ? `, targeting ${target}` : ""}.`;
+  return raised ? `${name}: ${raised} raised.` : endStop(name);
+}
+
+// ---- people --------------------------------------------------------------------
+
+export interface PeopleGroup { firm: string | null; moves: { text: string; url: string | null }[] }
+
+const MOVE_VERB = /\s+(appoints|names|promotes|hires|adds|welcomes|taps|elevates|announces|expands|strengthens|bolsters|recruits|replaces|selects)\s+/i;
+const PUBLISHER_TAIL = /\s+[-–|]\s+(?:[A-Z0-9][\w.&']*\s?){1,4}$/;
+const PUBLISHER = /—|wire|news|journal|times|pulse|post|pe hub|professional|reuters|bloomberg|tracker/i;
+const ROUNDUP = /^\d+ more moves? today$/i;
+// The team-page watcher's own rows: "Promotion — Principal at Acme Capital, previously Vice President. ..."
+const WATCH = /^(Promotion|Hire|Departure)\s+—\s+(.+?) at (.+?)(?:, previously (.+?))?\.(?:\s|$)/;
+
+function headline(title: string, url: string | null): { firm: string | null; text: string; url: string | null } {
+  const t = clean(title).replace(PUBLISHER_TAIL, "");
+  const m = t.match(MOVE_VERB);
+  if (m && m.index && m.index > 2 && t.slice(0, m.index).split(" ").length <= 8) {
+    const rest = t.slice(m.index).trim();
+    return { firm: t.slice(0, m.index).trim(), text: `${rest[0].toUpperCase()}${rest.slice(1)}`, url };
+  }
+  return { firm: null, text: t, url };
+}
+
+/** People moves as a table: one row per firm, its moves beside it. A headline we cannot split runs whole. */
+export function peopleByFirm(items: Article[] | null | undefined): PeopleGroup[] {
+  const rows: { firm: string | null; text: string; url: string | null }[] = [];
+  for (const a of items ?? []) {
+    if (!a || !clean(a.title)) continue;
+    const title = clean(a.title), summary = clean(a.summary);
+    if (ROUNDUP.test(title)) {
+      const parts = summary.split(/;\s+/).map(clean).filter(Boolean);
+      if (summary.length >= 1390) parts.pop(); // the roundup is capped; its last entry may be cut mid-word
+      for (const p of parts) {
+        const m = p.match(/^(.+?)\s+\(([^()]+)\)$/);
+        if (m && !MOVE_VERB.test(` ${m[1]} `) && m[1].split(" ").length <= 5 && !PUBLISHER.test(m[2])) rows.push({ firm: m[2], text: m[1], url: null });
+        else rows.push(headline(m && PUBLISHER.test(m[2]) ? m[1] : p, null));
+      }
+      continue;
+    }
+    const w = summary.match(WATCH);
+    if (w) {
+      const [, kind, role, firm, was] = w;
+      const text = kind === "Promotion" ? `${title}, promoted to ${role}${was ? ` from ${was}` : ""}` : kind === "Hire" ? `${title} joins as ${role}` : `${title}, ${role}, has left`;
+      rows.push({ firm, text, url: a.source_url ?? null });
+      continue;
+    }
+    rows.push(headline(title, a.source_url ?? null));
+  }
+  const groups: PeopleGroup[] = [];
+  const at = new Map<string, PeopleGroup>();
+  for (const r of rows) {
+    const move = { text: r.text, url: r.url };
+    const key = r.firm?.toLowerCase();
+    const g = key ? at.get(key) : undefined;
+    if (g) { g.moves.push(move); continue; }
+    const made: PeopleGroup = { firm: r.firm, moves: [move] };
+    groups.push(made);
+    if (key) at.set(key, made);
+  }
+  return groups;
+}
+
+// ---- rundown -------------------------------------------------------------------
+
+const TYPE_WORD: [DealRow["deal_type"], string, string][] = [
+  ["platform", "platform", "platforms"], ["add-on", "add-on", "add-ons"], ["exit", "exit", "exits"],
+  ["growth", "growth investment", "growth investments"], ["carve-out", "carve-out", "carve-outs"], ["recap", "recap", "recaps"],
+];
+
+/** "7 deals today: 3 platforms, 1 add-on, 3 growth investments." Empty when the issue has no deals. */
+export function dealCountLine(c: Pick<NewsletterContentV2, "deal_tracker" | "below_radar" | "edition">): string {
+  const deals = c.deal_tracker ?? [];
+  const scoops = (c.below_radar ?? []).length;
+  const n = deals.length + scoops;
+  if (!n) return "";
+  const when = c.edition === "weekly" ? "this week" : c.edition === "special" ? "" : "today";
+  const kinds = TYPE_WORD.map(([t, one, many]) => [deals.filter((d) => d.deal_type === t).length, one, many] as const).filter(([k]) => k > 0).map(([k, one, many]) => plural(k, one, many));
+  if (scoops) kinds.push(`${scoops} reported only here`);
+  const head = `${plural(n, "deal")}${when ? ` ${when}` : ""}`;
+  return n > 1 && kinds.length ? `${head}: ${kinds.join(", ")}.` : `${head}.`;
+}
+
+/**
+ * The three lines at the top of an issue: the deal count, then the two biggest items. Built from
+ * what the issue already holds (lead deal, a scoop, the largest priced deal, a fund close, people).
+ * Fewer lines when the issue holds less; none when it holds nothing.
+ */
+export function rundown(c: NewsletterContentV2): string[] {
+  const deals = (c.deal_tracker ?? []).filter((d) => d && clean(d.sponsor) && clean(d.target));
+  const lines: string[] = [];
+  const add = (s: string) => { const t = clean(s); if (t && lines.length < 3 && !lines.includes(t)) lines.push(t); };
+
+  add(dealCountLine(c));
+  const lead = deals.find((d) => d.featured) ?? deals[0];
+  if (lead) add(dealSentence(lead));
+  const scoop = (c.below_radar ?? [])[0];
+  if (scoop?.headline) add(endStop(clean(scoop.headline)));
+  const priced = deals.filter((d) => d !== lead && d.enterprise_value_millions).sort((a, b) => (b.enterprise_value_millions ?? 0) - (a.enterprise_value_millions ?? 0))[0];
+  if (priced) add(dealSentence(priced));
+  const funds = (c.fund_tracker ?? []).filter((f) => f && (clean(f.firm) || clean(f.fund_name)));
+  const fund = [...funds].sort((a, b) => (b.raised_millions ?? 0) - (a.raised_millions ?? 0))[0];
+  if (fund) add(fundSentence(fund));
+  const people = peopleByFirm(c.people_moves);
+  if (people.length) {
+    const firms = people.map((g) => g.firm).filter((f): f is string => !!f).slice(0, 3);
+    const n = people.reduce((s, g) => s + g.moves.length, 0);
+    const at = firms.length > 1 ? `${firms.slice(0, -1).join(", ")} and ${firms[firms.length - 1]}` : firms[0];
+    add(`People: ${plural(n, "move")}${at ? ` at ${at}` : ""}.`);
+  }
+  const second = deals.find((d) => d !== lead && d !== priced);
+  if (second) add(dealSentence(second));
+  return lines;
+}

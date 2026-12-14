@@ -131,12 +131,27 @@ async function archive() {
   };
 }
 
+// An issue's deals as the email prints them: grouped as platforms, add-ons and exits, one line
+// each with the disclosed figures and parties. No source line: the issue never says where a deal
+// was found. (The email and the app build the same ledger from supabase/functions/_shared/layout.ts.)
 function dealLine(d) {
-  // Briefs (set by the edit desk) run as their one sentence.
-  if (d.tier === "brief" && d.summary) return `<li>${esc(d.summary)}${src(d.source, d.source_url)}</li>`;
   const figs = [d.enterprise_value_millions != null ? `EV ${fmtMillions(d.enterprise_value_millions)}` : "", d.ebitda_millions != null ? `EBITDA ${fmtMillions(d.ebitda_millions)}` : "", d.ev_ebitda_multiple != null ? `${fmtMultiple(d.ev_ebitda_multiple)} EV/EBITDA` : ""].filter(Boolean).join(", ");
-  const meta = [DEAL_TYPE[d.deal_type] ?? "Deal", d.platform ? `platform: ${d.platform}` : "", d.sector, d.hq_state, figs || "terms not disclosed", d.first_seen ? `first here ${shortDate(d.first_seen)}` : ""].filter(Boolean).map(esc).join(" · ");
-  return `<li><strong>${esc(d.sponsor)}</strong> / ${esc(d.target)} <span class="m">(${meta})</span>${d.summary ? `<br>${esc(d.summary)}` : ""}${d.editor_take ? `<br><em>Our read:</em> ${esc(d.editor_take)}` : ""}${(d.file ?? []).length ? `<br><span class="m">Our file: ${d.file.map(esc).join("; ")}</span>` : ""}${src(d.source, d.source_url)}</li>`;
+  const meta = [DEAL_TYPE[d.deal_type] ?? "Deal", d.platform ? `platform: ${d.platform}` : "", d.sector, d.hq_state, figs, d.advisors ? `advisors: ${d.advisors}` : "", d.lender ? `lender: ${d.lender}` : ""].filter(Boolean).map(esc).join(" · ");
+  return `<li><strong>${esc(d.sponsor)}</strong> / ${link(d.source_url, d.target)} <span class="m">(${meta})</span>${d.summary ? `<br>${esc(d.summary)}` : ""}${d.editor_take ? `<br><em>Our read:</em> ${esc(d.editor_take)}` : ""}${d.featured && (d.file ?? []).length ? `<br><span class="m">Our file: ${d.file.map(esc).join("; ")}</span>` : ""}</li>`;
+}
+function dealLedger(deals) {
+  if (!deals.length) return "";
+  const group = (d) => (d.deal_type === "add-on" ? 1 : d.deal_type === "exit" ? 2 : 0);
+  const names = ["Platforms and new investments", "Add-ons", "Exits"];
+  return `<h2>Deals</h2><p class="m">${deals.length} in this issue.</p>` + names.map((name, g) => {
+    const list = deals.filter((d) => group(d) === g);
+    return list.length ? `<h3>${name} (${list.length})</h3><ul>${list.map(dealLine).join("")}</ul>` : "";
+  }).join("");
+}
+function fundLine(f) {
+  const over = f.raised_millions && f.target_millions && f.raised_millions > f.target_millions ? `${Math.round((f.raised_millions / f.target_millions - 1) * 100)}% over target` : "";
+  const meta = [FUND_STATUS[f.status] ?? "Update", f.raised_millions != null ? `raised ${fmtMillions(f.raised_millions)}` : "", f.target_millions != null ? `target ${fmtMillions(f.target_millions)}` : "", over, f.headquarters].filter(Boolean).map(esc).join(" · ");
+  return `<li><strong>${esc(f.firm)}</strong>, ${esc(f.fund_name)} <span class="m">(${meta})</span>${f.summary ? `<br>${esc(f.summary)}` : ""}</li>`;
 }
 
 export function issueMain(n) {
@@ -154,10 +169,10 @@ export function issueMain(n) {
     note ? `<h2>The Lede: ${esc(note.headline)}</h2>${(note.paragraphs ?? []).map((p) => `<p>${esc(p)}</p>`).join("")}` : "",
     arr("below_radar").length ? `<h2>Below the Radar</h2><p class="m">Deals you won't read anywhere else.</p><ul>${arr("below_radar").map((r) => `<li><strong>${esc(r.headline)}</strong>${r.body ? `<br>${esc(r.body)}` : ""}${r.take && r.take !== r.body ? `<br><em>Our read:</em> ${esc(r.take)}` : ""}</li>`).join("")}</ul>` : "",
     arr("weekend_reads").length ? `<h2>Weekend Reading</h2><ol>${arr("weekend_reads").map((r) => `<li><strong><a href="${esc(r.url)}" rel="noopener">${esc(r.title)}</a></strong> <span class="m">(${esc(r.publisher)})</span><br>${esc(r.note)}</li>`).join("")}</ol>` : "",
-    heads("Headlines", arr("top_headlines"), "Why it matters"),
-    arr("deal_tracker").length ? `<h2>Deal Tracker</h2><ul>${arr("deal_tracker").map(dealLine).join("")}</ul>` : "",
-    arr("fund_tracker").length ? `<h2>Funds</h2><ul>${arr("fund_tracker").map((f) => `<li><strong>${esc(f.firm)}</strong>, ${esc(f.fund_name)} <span class="m">(${[FUND_STATUS[f.status] ?? "Update", f.raised_millions != null ? `raised ${fmtMillions(f.raised_millions)}` : "", f.target_millions != null ? `target ${fmtMillions(f.target_millions)}` : "", f.headquarters].filter(Boolean).map(esc).join(" · ")})</span>${f.summary ? `<br>${esc(f.summary)}` : ""}</li>`).join("")}</ul>` : "",
+    dealLedger(arr("deal_tracker")),
+    arr("fund_tracker").length ? `<h2>Fund closes</h2><ul>${arr("fund_tracker").map(fundLine).join("")}</ul>` : "",
     heads("People", arr("people_moves"), "Why it matters"),
+    heads("Headlines", arr("top_headlines"), "Why it matters"),
     items("On the market", arr("on_the_market")),
     heads("Macro &amp; credit", arr("market_pulse"), "For the LMM"),
     items("Overheard", arr("overheard")),
