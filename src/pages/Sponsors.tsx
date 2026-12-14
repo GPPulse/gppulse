@@ -7,7 +7,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DEAL_TYPE_LABEL } from "@/lib/newsletter-content";
-import { LeagueDeal, rankSponsors } from "@/lib/league";
+import { LeagueDeal, rankSponsors, sponsorSlug } from "@/lib/league";
+import { Link } from "react-router-dom";
 import { SECTOR_OPTIONS, SITE } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
@@ -104,7 +105,7 @@ export default function Sponsors() {
                         <Fragment key={l.sponsor}>
                           <tr className="cursor-pointer hover:bg-secondary/60" onClick={() => setOpen(open === l.sponsor ? null : l.sponsor)} aria-expanded={open === l.sponsor}>
                             <td className="p-3 font-mono text-xs text-muted-foreground">{i + 1}</td>
-                            <td className="p-3 font-bold">{l.sponsor}</td>
+                            <td className="p-3 font-bold"><Link to={`/sponsors/${sponsorSlug(l.sponsor)}`} onClick={(e) => e.stopPropagation()} className="border-b border-foreground/40 hover:border-foreground">{l.sponsor}</Link></td>
                             <td className="p-3 text-right font-mono text-xs font-bold">{l.deals.length}</td>
                             <td className="p-3 text-right font-mono text-xs">{l.platforms || ""}</td>
                             <td className="p-3 text-right font-mono text-xs">{l.addOns || ""}</td>

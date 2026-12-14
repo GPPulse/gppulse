@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { aiConfigured, chat, HOUSE_STYLE, parseJSON } from "../_shared/ai.ts";
 import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import { CONFIG } from "../_shared/config.ts";
+import { editorInbox } from "../_shared/inbox.ts";
 import { lintIssue, lintStyle, tidy } from "../_shared/lint.ts";
 import { isFridayIssue, issueDateLabel, issueDay } from "../_shared/issue-day.ts";
 import { dealContext, DealContext, fileLines, FOUND_VIA_LABEL, FoundVia, intelText, isBelowRadar, isCaughtUp, marketIntel } from "../_shared/intel.ts";
@@ -229,7 +230,7 @@ HARD RULES
 - The Lede is built on 1, 2 or 3 above. Never open on the stock market, rates or the ticker. Macro may appear in at most one sentence, and only if you tie it to a specific deal or lender in today's material. If public markets are the only thing you can say, you have the wrong story.
 - The subject line names a company, a sponsor, a platform or a count from our data. Never an index level, a yield, or "markets". Prefer a below-the-radar deal or a pattern. Bad: "Russell down 4.2%, 10Y at 5.1%, and deals still printed". Good: "Kinderhook's waste roll-up added two more", "Three Midwest towing deals in one week", "The banks that closed 9 LMM deals this week".
 - Never write filler about missing numbers ("terms undisclosed", "we can't tell what anyone paid", "pricing undisclosed so the arbitrage is unverifiable"). The reader knows LMM deals rarely disclose. Say something only when there is something to say.
-- Deal takes and radar takes must use a fact from THE FILE, the advisor/lender, the seller type, the geography, or the platform history. A take that would fit any deal ("deploying on pace", "classic add-on", "route density") is banned. If you have nothing specific, skip the deal — fewer takes is better.
+- Deal takes and radar takes tell the reader something the item does not already say. The summary, the advisors line and THE FILE are printed with the deal, so a take that repeats them ("X bought a distributor, with Y on the sell side", "its file shows 32 closed deals") is banned, and so is one that would fit any deal ("deploying on pace", "classic add-on", "familiar ground", "fits the strategy"). Say what follows from the facts: what the seller type means for the next buyer, why this geography, what the platform does with it. If you have nothing of that kind, return no take for the deal. Most deals get none.
 - Items marked NOT FOR THE LEDE are written as plain deal news like any other, with no hedging and no mention of confirmation. Never build the subject or the Lede on one.
 - NEVER SAY HOW WE FOUND A DEAL. No tombstones, portfolio pages, websites, filings, 10-Qs, searches, or remarks that a press release does or does not exist. The reader gets the deal: buyer, target, seller, what the company does, and what our file adds.
 - Use only figures that appear in the material. Never estimate.
@@ -239,7 +240,7 @@ HARD RULES
 - FIRST HERE. A deal marked FIRST HERE was in our tracker before anyone reported it. Say so plainly, once, with the date ("we had this on Nov 18"). Do not say how we had it, and do not gloat.
 - THE READ is a piece worth fifteen minutes: reporting, data or an argument. A press release, a promotional webcast or anything you would describe as having "no new data" is not. If no candidate qualifies, return null. An empty slot beats a weak pick.
 ${input.edition === "weekly" ? `
-FRIDAY RULES. The keeper issue. The Lede is 3–4 paragraphs on the PATTERN across the week from OUR DATA (the Scoreboard numbers below): who was busiest, which platforms stacked add-ons, which banks closed the most, which sectors ran above their own pace, how many deals were below the radar. Open with the single number that best summarizes the week. Subject reads as a weekly verdict built on our data.` : ""}
+FRIDAY RULES. The keeper issue. The Lede is 3–4 paragraphs on what the week showed, told through the two or three deals that show it best, each named. The Scoreboard is evidence, used sparingly: at most five figures in a paragraph, and never a list of sectors with their counts. Open on a deal. The subject names a company or a sponsor from the week and says what happened.` : ""}
 - LENGTH. Takes are uneven on purpose. Across the issue: most are one sentence, some under twelve words; the one or two deals with a real story get three or four sentences; a deal with nothing specific to say gets no take at all. No two neighbouring takes the same shape.
 
 OUTPUT (JSON only, no prose outside it):
@@ -588,6 +589,8 @@ serve(async (req: Request): Promise<Response> => {
     const edition: "daily" | "weekly" = isFridayIssue(now) ? "weekly" : "daily";
     let weekNarrative: string | null = null;
     let weekStats: string | null = null;
+    const intel = await marketIntel(supabase, 30);
+    const sectorPaceKnown = Boolean(intel?.sectors?.length);
     if (edition === "weekly") {
       const { data: idx } = await supabase.from("gp_pulse_index").select("narrative_summary").order("week_start", { ascending: false }).limit(1).maybeSingle();
       weekNarrative = idx?.narrative_summary ?? null;
@@ -627,8 +630,10 @@ serve(async (req: Request): Promise<Response> => {
       const raised = closes.reduce((a, f) => a + (f.raised_millions ?? 0), 0);
       const bySector = deals.reduce((m, d) => { const k = d.sector ?? "Other"; m[k] = (m[k] ?? 0) + 1; return m; }, {} as Record<string, number>);
       weekStats = [
-        `Deals tracked this week: ${deals.length}, ${deals.filter((d) => d.below_radar).length} with no press release (${mults.length} with disclosed multiples${median ? `, median ${median.toFixed(1)}x` : ""})`,
-        `By sector: ${Object.entries(bySector).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ") || "n/a"}`,
+        `Deals this week: ${deals.length}, ${deals.filter((d) => d.below_radar).length} of them ours alone${mults.length ? ` (${mults.length} with disclosed multiples${median ? `, median ${median.toFixed(1)}x` : ""})` : ""}`,
+        // One sector count per issue. The scoreboard's sector pace covers a different window, and
+        // printing both gave the Dec 11 Lede "8 in Industrials" and "Industrials at 6" in one sentence.
+        ...(sectorPaceKnown ? [] : [`By sector: ${Object.entries(bySector).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ") || "n/a"}`]),
         `Fund closes: ${closes.length}${raised ? ` totaling $${Math.round(raised)}M` : ""}; funds newly in market: ${funds.filter((f) => f.status === "launched").length}`,
       ].join("\n");
     }
@@ -638,7 +643,6 @@ serve(async (req: Request): Promise<Response> => {
     const headlinesOnly = headlines.filter((a) => !dealArticleIds.has(a.id));
     const readCandidates = [...headlinesOnly, ...pulse];
 
-    const intel = await marketIntel(supabase, 30);
     const dateLabel = issueDateLabel(now);
     const editorialInput = { dateLabel, edition, quotes, headlines: headlinesOnly, deals: announced, radar, funds, people, pulse, readCandidates, editorItems, intel: [intelText(intel), bdcStat].filter(Boolean).join("\n"), weekNarrative, weekStats };
     let editorial = aiKey ? await editorialPass(editorialInput, aiKey) : null;
@@ -807,7 +811,7 @@ serve(async (req: Request): Promise<Response> => {
         await fetch("https://api.resend.com/emails", {
           method: "POST", headers: { Authorization: `Bearer ${resendKey.trim()}`, "Content-Type": "application/json" },
           body: JSON.stringify({
-            from: CONFIG.from, to: [CONFIG.replyTo], subject: `[HELD] Issue #${issueNumber} needs you before it sends`,
+            from: CONFIG.from, to: [await editorInbox()], subject: `[HELD] Issue #${issueNumber} needs you before it sends`,
             html: `<p>Issue #${issueNumber} ("${esc(subject)}") failed its own check and will not send automatically.</p><ul>${qualityFlags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul><p>Fix it and approve it on the <a href="${CONFIG.siteUrl}/admin">Editor's Desk</a>. Approving sends it at the usual time.</p>`,
             tags: [{ name: "kind", value: "held" }],
           }),

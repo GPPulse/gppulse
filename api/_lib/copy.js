@@ -35,7 +35,7 @@ export const FAQS = [
   },
   {
     q: "What's the conflict-of-interest policy?",
-    a: "The editor is a partner at an active PE firm. The newsletter doesn't cover deals or processes that firm is party to while they're live, and it doesn't take payment for placement. Nothing here is investment advice.",
+    a: "The editor is a partner at an active PE firm. The newsletter doesn't cover deals or processes that firm is party to while they're live, and coverage is never for sale. Advertising is labelled, boxed apart from the reporting and booked separately; an advertiser gets no say in what is covered. Nothing here is investment advice.",
   },
 ];
 
@@ -76,6 +76,26 @@ export const TITLES = {
   "/pricing": "Lower Middle Market Loan Pricing: First-Lien Spreads | The GP Pulse",
   "/deal-stats": "The GP Pulse Index: Weekly LMM Deal Stats | The GP Pulse",
   "/tip": "Send a Tip | The GP Pulse",
+  "/advertise": "Advertise in The GP Pulse: Reach Lower Middle Market PE | The GP Pulse",
   "/referrals": "Referral Program | The GP Pulse",
   "/privacy": "Privacy | The GP Pulse",
 };
+
+// /advertise. Printed by the React page and by the server, like the FAQ.
+export const AD_PLACEMENTS = [
+  { key: "presenting", name: "Presenting partner", where: "Directly under the Lede, above the first deal", what: "Your name on the day's issue: logo, a headline, up to 60 words and one button. One partner a day." },
+  { key: "mid", name: "Mid-issue feature", where: "After the Deal Tracker", what: "A boxed unit readers reach after the deals: headline, up to 80 words and one button. One a day." },
+  { key: "classified", name: "Classifieds", where: "Near the foot of the issue", what: "One line and a link: a mandate, a fund administrator, a search, an event. Three a day at most." },
+];
+export const AD_WHO = [
+  "Lenders and credit funds financing sub-$25M EBITDA buyouts",
+  "Investment banks and M&A advisors with processes to fill",
+  "Fund administrators, law firms, QoE and diligence providers",
+  "Data, software and recruiting firms that sell to deal teams",
+];
+export const AD_RULES = [
+  "Every placement is labelled. Nothing paid is written to look like reporting.",
+  "Advertisers have no say in coverage, and coverage of an advertiser is not softened.",
+  "One presenting partner a day, so you are not one logo among six.",
+  "You get a report after the run: issues, delivered, opens and clicks. Counts only; reader data is never shared.",
+];

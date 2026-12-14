@@ -13,6 +13,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+        env:
+          ANONYMITY_NAMES: ${{ secrets.ANONYMITY_NAMES }}
       - run: npm run build
         env:
           VITE_SUPABASE_URL: https://example.supabase.co
@@ -28,4 +30,4 @@ jobs:
       - name: Unit tests for the shared rules
         working-directory: supabase/functions
         env: { DENO_NO_PACKAGE_JSON: "1" }
-        run: deno test --no-lock _shared/tests/market_test.ts _shared/tests/tracker_test.ts _shared/tests/intel_test.ts _shared/tests/backstop_test.ts _shared/tests/filings_test.ts
+        run: deno test --no-lock --allow-env _shared/tests/market_test.ts _shared/tests/tracker_test.ts _shared/tests/intel_test.ts _shared/tests/backstop_test.ts _shared/tests/filings_test.ts _shared/tests/desk_test.ts _shared/tests/desk_stages_test.ts

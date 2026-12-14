@@ -196,6 +196,26 @@ export function AnalyticsPanel() {
         </Card>
       )}
 
+      {/* Where subscribers came from: utm_source on the link they arrived by */}
+      {subData && subData.channels.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Signups by channel</CardTitle>
+            <CardDescription>From the utm_source on the link each subscriber arrived by. Divide a channel's spend by its 30-day signups for cost per subscriber.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader><TableRow><TableHead>Channel</TableHead><TableHead className="text-right">Last 30 days</TableHead><TableHead className="text-right">All time</TableHead><TableHead className="text-right">Still active</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {subData.channels.map((c) => (
+                  <TableRow key={c.channel}><TableCell className="font-medium">{c.channel}</TableCell><TableCell className="text-right">{c.recent}</TableCell><TableCell className="text-right">{c.all}</TableCell><TableCell className="text-right">{c.active}</TableCell></TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Subscriber Growth Charts */}
       {subData && subData.growth.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

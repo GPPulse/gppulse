@@ -4,10 +4,13 @@ import { SITE } from "@/lib/site";
 import { FAQS, PRINCIPLES, EDITOR_BIO } from "../../api/_lib/copy.js";
 
 // The letter is unsigned. Nothing a reader, a search engine or a subscriber sees may name or
-// locate the person who edits it.
-const NAMES = /Schlotman|\bCarl\b|Eaglehead|Littlejohn|Savannah|78746/i;
+// locate the person who edits it. The words to look for are kept out of the repo: CI reads them
+// from the ANONYMITY_NAMES secret (comma-separated); without it these checks are skipped.
+const words = (process.env.ANONYMITY_NAMES ?? "").split(",").map((w) => w.trim()).filter(Boolean)
+  .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+const NAMES = new RegExp(words.map((w) => `\\b${w}\\b`).join("|") || "$^", "i");
 
-describe("the publication is anonymous", () => {
+describe.skipIf(!words.length)("the publication is anonymous", () => {
   it("site copy names nobody", () => {
     expect(JSON.stringify(SITE)).not.toMatch(NAMES);
     expect(JSON.stringify([FAQS, PRINCIPLES, EDITOR_BIO])).not.toMatch(NAMES);

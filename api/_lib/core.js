@@ -58,6 +58,10 @@ export function sponsorKey(name) {
     .replace(/\b(llc|l\.?p\.?|inc|the|partners|capital|equity|group|management|private|investments?|holdings|advisors|company|co)\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ").trim() || name.toLowerCase().trim();
 }
+/** The address of a firm's own page: its name as printed, lower-cased, hyphenated. Mirror of src/lib/league.ts. */
+export const sponsorSlug = (name) => String(name ?? "").toLowerCase().replace(/&/g, " and ").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+/** A sponsor field that is a firm's name, not a phrase the extractor left behind ("X's sponsor Y"). */
+export const isFirmName = (name) => { const n = String(name ?? "").trim(); return n.length >= 2 && n.length <= 60 && !/['’]s?\s|\bsponsor\b|\bbacked\b|\bportfolio\b/i.test(n); };
 const companyKey = (name) =>
   String(name ?? "").toLowerCase().replace(/&/g, " and ").replace(/\b(llc|l\.?p\.?|inc|corp|corporation|the|holdings|company|co|group)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 

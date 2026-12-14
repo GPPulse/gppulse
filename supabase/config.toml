@@ -63,3 +63,6 @@ verify_jwt = false
 
 [functions.scheduled-build]
 verify_jwt = false
+
+[functions.edit-desk]
+verify_jwt = false
