@@ -5,7 +5,7 @@ import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFileSync } from 'node:fs';
-import { parseShard, shardOf, inShard, crawlOrder, notFresh, deadline, giveUp } from '../src/plan.mjs';
+import { parseShard, shardOf, inShard, crawlOrder, notFresh, deadline, giveUp, searchOrder } from '../src/plan.mjs';
 
 const run = promisify(execFile);
 const cwd = new URL('..', import.meta.url).pathname;
@@ -38,6 +38,22 @@ test('order: firms with recent deals first, then tier, then whoever has waited l
     { id: 'g', name: 'Tier four, one deal', watchlist: true, watch_tier: 4, recent_deals: 1, last_scraped_at: null },
   ];
   assert.deepEqual(crawlOrder(firms).map((f) => f.id), ['d', 'g', 'c', 'b', 'f', 'e', 'a']);
+});
+
+test('search order: firms with recent deals always lead; the rest take turns so all are searched', () => {
+  const firms = Array.from({ length: 632 }, (_, i) => ({ id: `f${String(i).padStart(3, '0')}`, name: `Firm ${i}`, watchlist: true, watch_tier: i % 2 ? 1 : 2, recent_deals: i < 12 ? 1 : 0 }));
+  const H = 3600_000, t0 = Date.parse('2026-12-15T00:00:00Z');
+  const searched = new Set();
+  const runs = [0, 4, 8, 12, 16, 20].map((h) => searchOrder(firms, t0 + h * H).slice(0, 166).map((f) => f.id));
+  for (const run of runs) {
+    for (let i = 0; i < 12; i++) assert.ok(run.includes(`f${String(i).padStart(3, '0')}`), 'a firm with a recent deal is in every run');
+    run.forEach((id) => searched.add(id));
+  }
+  assert.notDeepEqual(runs[0], runs[1], 'a different slice four hours later');
+  assert.deepEqual(searchOrder(firms, t0).map((f) => f.id), searchOrder(firms, t0 + 2 * H).map((f) => f.id), 'the same slice inside one window');
+  assert.equal(searched.size, 632, 'every firm searched within a day of four-hour runs');
+  assert.equal(new Set(searchOrder(firms, t0).map((f) => f.id)).size, 632, 'nobody dropped or doubled');
+  assert.deepEqual(searchOrder([], t0), []);
 });
 
 test('checkpoint: a firm read in the last few hours is skipped; one never read is not', () => {

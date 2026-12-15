@@ -68,3 +68,19 @@ export function giveUp(limit = 8) {
     },
   };
 }
+
+/**
+ * Which firms get a Google News search of their own first on this run. Google answers about 170
+ * of these searches and then says 429 (first measured on 2026-12-14: 166 answered, then refused),
+ * so the front of the list is all that is searched. Firms with deals in the tracker lately are
+ * always at the front. The rest take turns: the list is rotated by `step` firms every `hours`,
+ * so across a few runs every firm is searched instead of the same 170 each time.
+ */
+export function searchOrder(firms, now = Date.now(), { step = 150, hours = 4 } = {}) {
+  const ordered = crawlOrder(firms);
+  const hot = ordered.filter((f) => (f.recent_deals ?? 0) > 0);
+  const rest = ordered.filter((f) => !((f.recent_deals ?? 0) > 0)).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  if (!rest.length) return hot;
+  const at = (Math.floor(now / (hours * 3600_000)) * step) % rest.length;
+  return [...hot, ...rest.slice(at), ...rest.slice(0, at)];
+}
