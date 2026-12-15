@@ -100,8 +100,26 @@ describe("the rundown", () => {
     ]);
   });
   it("counts scoops, and says 'this week' on Friday", () => {
-    expect(dealCountLine({ edition: "weekly", deal_tracker: [deal(1), deal(2)], below_radar: [{ headline: "h", body: null, found_via: "x", source: "x", source_url: null, confirmed: true }] })).toBe("3 deals this week: 2 platforms, 1 reported only here.");
+    expect(dealCountLine({ edition: "weekly", deal_tracker: [deal(1), deal(2)], below_radar: [{ headline: "h", body: null, found_via: "x", source: "x", source_url: null, confirmed: true }] })).toBe("2 deals this week: 2 platforms. Plus 1 reported only here.");
     expect(dealCountLine({ edition: "daily", deal_tracker: [deal(1)], below_radar: [] })).toBe("1 deal today.");
+  });
+  it("prints one set of numbers: the rundown, the Deals heading and the group headings agree", () => {
+    // Issue No. 30 said 41 in the rundown, 40 on the Deals heading, and 16 against the rundown's 13 platforms.
+    const tracker = [
+      ...Array.from({ length: 13 }, (_, i) => deal(i)),
+      ...Array.from({ length: 24 }, (_, i) => deal(100 + i, { deal_type: "add-on", platform: `Platform ${i}` })),
+      deal(200, { deal_type: "growth" }), deal(201, { deal_type: "growth" }), deal(202, { deal_type: "carve-out" }),
+      deal(300, { target: "" }), // a row the ledger cannot print is not counted anywhere
+    ];
+    const c = issue({ deal_tracker: tracker, below_radar: [{ headline: "A adds B", body: null, found_via: "x", source: "x", source_url: null, confirmed: true }] });
+    expect(dealCountLine(c)).toBe("40 deals today: 13 platforms, 24 add-ons, 2 growth investments, 1 carve-out. Plus 1 reported only here.");
+    const groups = dealGroups(c.deal_tracker);
+    expect(groups.reduce((s, g) => s + g.count, 0)).toBe(40);
+    expect(groups.map((g) => [g.label, g.count, g.detail])).toEqual([["Platforms and new investments", 16, "13 platforms, 2 growth investments, 1 carve-out"], ["Add-ons", 24, ""]]);
+    const html = renderIssueEmail(c, opts);
+    expect(html).toContain("40 today");
+    expect(html).toContain("13 platforms, 2 growth investments, 1 carve-out");
+    expect(dealCountLine({ edition: "daily", deal_tracker: [], below_radar: c.below_radar })).toBe("1 deal today, reported only here.");
   });
   it("falls back to funds and people, and prints nothing when there is nothing", () => {
     const c = issue({

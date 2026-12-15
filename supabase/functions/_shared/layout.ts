@@ -168,7 +168,11 @@ export interface LedgerBlock {
 }
 
 export type GroupKey = "platforms" | "addons" | "exits";
-export interface LedgerGroup { key: GroupKey; label: string; count: number; blocks: LedgerBlock[] }
+export interface LedgerGroup {
+  key: GroupKey; label: string; count: number; blocks: LedgerBlock[];
+  /** "13 platforms, 2 growth investments, 1 carve-out" when the group mixes deal types, so its count squares with the rundown. Empty otherwise. */
+  detail: string;
+}
 
 const GROUP_OF: Record<string, GroupKey> = { "add-on": "addons", exit: "exits" };
 const NOT_DISCLOSED = /[;,]?\s*(the )?(financial )?terms (of the (deal|transaction) )?(were|are) not disclosed\.?\s*$/i;
@@ -206,13 +210,27 @@ function bySector(deals: DealRow[]): LedgerBlock[] {
     .map(([sector, list]) => ({ kind: "sector" as const, heading: sector, entries: list.map((d) => entry(d, { sector: false })) }));
 }
 
+const TYPE_WORD: [DealRow["deal_type"], string, string][] = [
+  ["platform", "platform", "platforms"], ["add-on", "add-on", "add-ons"], ["exit", "exit", "exits"],
+  ["growth", "growth investment", "growth investments"], ["carve-out", "carve-out", "carve-outs"], ["recap", "recap", "recaps"],
+];
+/** The deals the ledger prints: a row needs a sponsor and a target. Every count in an issue starts here. */
+export const ledgerDeals = (deals: DealRow[] | null | undefined): DealRow[] => (deals ?? []).filter((d) => d && clean(d.sponsor) && clean(d.target));
+/** ["13 platforms", "24 add-ons", ...] in a fixed order; a type we have no word for is counted as "other". */
+function typeCounts(deals: DealRow[]): string[] {
+  const out = TYPE_WORD.map(([t, one, many]) => [deals.filter((d) => d.deal_type === t).length, one, many] as const).filter(([k]) => k > 0).map(([k, one, many]) => plural(k, one, many));
+  const other = deals.filter((d) => !TYPE_WORD.some(([t]) => t === d.deal_type)).length;
+  if (other) out.push(`${other} other`);
+  return out;
+}
+
 /**
  * The deal ledger: platforms (with growth, recaps and carve-outs), add-ons, exits. Order within
  * a group is the issue's own. A sponsor with several add-ons gets one block; on Fridays a long
  * group is split by sector.
  */
 export function dealGroups(deals: DealRow[] | null | undefined, weekly = false): LedgerGroup[] {
-  const all = (deals ?? []).filter((d) => d && clean(d.sponsor) && clean(d.target));
+  const all = ledgerDeals(deals);
   const of = (k: GroupKey) => all.filter((d) => (GROUP_OF[d.deal_type] ?? "platforms") === k);
   const plain = (list: DealRow[]): LedgerBlock[] =>
     !list.length ? [] : weekly && list.length >= SECTOR_BLOCKS_FROM ? bySector(list) : [{ kind: "plain", heading: null, entries: list.map((d) => entry(d)) }];
@@ -235,9 +253,9 @@ export function dealGroups(deals: DealRow[] | null | undefined, weekly = false):
 
   const onlyPlatforms = platforms.every((d) => d.deal_type === "platform");
   const groups: LedgerGroup[] = [
-    { key: "platforms", label: onlyPlatforms ? "Platforms" : "Platforms and new investments", count: platforms.length, blocks: plain(platforms) },
-    { key: "addons", label: "Add-ons", count: addons.length, blocks: addonBlocks },
-    { key: "exits", label: "Exits", count: exits.length, blocks: plain(exits) },
+    { key: "platforms", label: onlyPlatforms ? "Platforms" : "Platforms and new investments", count: platforms.length, blocks: plain(platforms), detail: onlyPlatforms ? "" : typeCounts(platforms).join(", ") },
+    { key: "addons", label: "Add-ons", count: addons.length, blocks: addonBlocks, detail: "" },
+    { key: "exits", label: "Exits", count: exits.length, blocks: plain(exits), detail: "" },
   ];
   return groups.filter((g) => g.count > 0);
 }
@@ -369,22 +387,22 @@ export function peopleByFirm(items: Article[] | null | undefined): PeopleGroup[]
 
 // ---- rundown -------------------------------------------------------------------
 
-const TYPE_WORD: [DealRow["deal_type"], string, string][] = [
-  ["platform", "platform", "platforms"], ["add-on", "add-on", "add-ons"], ["exit", "exit", "exits"],
-  ["growth", "growth investment", "growth investments"], ["carve-out", "carve-out", "carve-outs"], ["recap", "recap", "recaps"],
-];
-
-/** "7 deals today: 3 platforms, 1 add-on, 3 growth investments." Empty when the issue has no deals. */
+/**
+ * "7 deals today: 3 platforms, 1 add-on, 3 growth investments." The number is the ledger's own, so
+ * it matches the Deals heading below it; scoops, which print in their own section, follow as
+ * "Plus 1 reported only here." Empty when the issue has no deals.
+ */
 export function dealCountLine(c: Pick<NewsletterContentV2, "deal_tracker" | "below_radar" | "edition">): string {
-  const deals = c.deal_tracker ?? [];
-  const scoops = (c.below_radar ?? []).length;
-  const n = deals.length + scoops;
-  if (!n) return "";
-  const when = c.edition === "weekly" ? "this week" : c.edition === "special" ? "" : "today";
-  const kinds = TYPE_WORD.map(([t, one, many]) => [deals.filter((d) => d.deal_type === t).length, one, many] as const).filter(([k]) => k > 0).map(([k, one, many]) => plural(k, one, many));
-  if (scoops) kinds.push(`${scoops} reported only here`);
-  const head = `${plural(n, "deal")}${when ? ` ${when}` : ""}`;
-  return n > 1 && kinds.length ? `${head}: ${kinds.join(", ")}.` : `${head}.`;
+  const deals = ledgerDeals(c.deal_tracker);
+  const scoops = (c.below_radar ?? []).filter((r) => r && clean(r.headline)).length;
+  const n = deals.length;
+  if (!n && !scoops) return "";
+  const when = c.edition === "weekly" ? " this week" : c.edition === "special" ? "" : " today";
+  if (!n) return `${plural(scoops, "deal")}${when}, reported only here.`;
+  const kinds = typeCounts(deals);
+  const head = `${plural(n, "deal")}${when}`;
+  const line = n > 1 && kinds.length ? `${head}: ${kinds.join(", ")}.` : `${head}.`;
+  return scoops ? `${line} Plus ${scoops} reported only here.` : line;
 }
 
 /**
@@ -393,7 +411,7 @@ export function dealCountLine(c: Pick<NewsletterContentV2, "deal_tracker" | "bel
  * Fewer lines when the issue holds less; none when it holds nothing.
  */
 export function rundown(c: NewsletterContentV2): string[] {
-  const deals = (c.deal_tracker ?? []).filter((d) => d && clean(d.sponsor) && clean(d.target));
+  const deals = ledgerDeals(c.deal_tracker);
   const lines: string[] = [];
   const add = (s: string) => { const t = clean(s); if (t && lines.length < 3 && !lines.includes(t)) lines.push(t); };
 

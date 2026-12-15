@@ -49,3 +49,21 @@ Deno.test("bad rows stay out, newest first, capped", () => {
   ok(got.length === 40, `cap, got ${got.length}`);
   ok(got[0].target === many[59].target, "newest first");
 });
+
+Deno.test("a deal a sent issue carried under another name does not run again", () => {
+  // The three names issue No. 30 printed by hand, against the tracker's own names for the same deals.
+  const sent = printedIn([{ deal_tracker: [
+    { sponsor: "The Sterling Group; TorQuest Partners", target: "Excel Industries" },
+    { sponsor: "Nickolas Asset Management", target: "American Tool & Mold's Clearwater plant" },
+    { sponsor: "Webster Equity Partners", target: "Beacon Behavioral's Louisiana hospitals" },
+  ] }]);
+  const rows = [
+    row({ sponsor: "The Sterling Group; TorQuest Partners", target: "Excel Industries (Hustler Turf Equipment)" }),
+    row({ sponsor: "Nickolas Asset Management", target: "American Tool & Mold Clearwater tooling facility" }),
+    row({ sponsor: "Webster Equity Partners", target: "Beacon Behavioral Partners Louisiana hospitals" }),
+  ];
+  ok(pickDeskDeals(rows, sent, [], now).length === 0, "printed under another name");
+  // The same sponsor's other deal, and another sponsor's deal with one shared word, still run.
+  const others = [row({ sponsor: "Nickolas Asset Management", target: "Gulf Coast Mold Works" }), row({ sponsor: "Acme Capital", target: "Excel Dental Partners" })];
+  ok(pickDeskDeals(others, sent, [], now).length === 2, "different deals run");
+});

@@ -178,7 +178,7 @@ function Deals({ deals, weekly }: { deals: DealRow[]; weekly?: boolean }) {
       <Label sub={`${n} ${weekly ? "this week" : "today"}`}>Deals</Label>
       {groups.map((g) => (
         <div key={g.key} className="mt-4 first:mt-0">
-          <p className="text-[13px] mb-1"><b>{g.label}</b> <span className="text-muted-foreground">{g.count}</span></p>
+          <p className="text-[13px] mb-1"><b>{g.label}</b> <span className="text-muted-foreground">{g.count}{g.detail ? ` · ${g.detail}` : ""}</span></p>
           <div className="divide-y divide-border/40">
             {g.blocks.flatMap((b, bi) => b.kind === "sponsor"
               ? [(
