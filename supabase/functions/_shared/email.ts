@@ -179,7 +179,7 @@ function dealGroup(g: LedgerGroup, editorView = false): string {
       b.entries.forEach((x, i) => items.push(`${b.kind === "sector" && i === 0 ? `<div style="margin-bottom:5px;">${label(b.heading ?? "", 10, MUTED, "m")}</div>` : ""}${dealEntry(x, editorView)}`));
     }
   }
-  return `<div style="margin:14px 0 8px 0;font-size:13px;line-height:1.3;"><b class="k" style="color:${INK};">${e(g.label)}</b> <span class="m" style="color:${MUTED};">${g.count}</span></div>${rows(items)}`;
+  return `<div style="margin:14px 0 8px 0;font-size:13px;line-height:1.3;"><b class="k" style="color:${INK};">${e(g.label)}</b> <span class="m" style="color:${MUTED};">${g.count}${g.detail ? ` &middot; ${e(g.detail)}` : ""}</span></div>${rows(items)}`;
 }
 
 function deals(c: NewsletterContentV2, weekly: boolean, webUrl: string, editorView = false): string {

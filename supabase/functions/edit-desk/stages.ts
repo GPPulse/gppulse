@@ -40,21 +40,29 @@ const sentences = (t: string) => t.split(/(?<=[.!?])\s+/).filter((s) => s.trim()
 const NOT_A_SOURCE = /(^|\.)(news\.google\.com|bing\.com|google\.com|linkedin\.com|twitter\.com|x\.com|facebook\.com)$/i;
 
 /** The announcement itself, as text. The first pass only ever saw its headline and a one-line summary. */
+const AGENTS = [
+  "Mozilla/5.0 (compatible; TheGPPulse/2.0; +https://thegppulse.com)",
+  // Wire services and firm sites often refuse anything that names itself a bot; issue No. 29's desk read no page at all.
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+];
 async function fetchPage(url: string | null): Promise<string | null> {
   if (!url || !/^https?:\/\//i.test(url)) return null;
-  try {
-    if (NOT_A_SOURCE.test(new URL(url).hostname)) return null;
-    const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; TheGPPulse/2.0; +https://thegppulse.com)", Accept: "text/html" }, signal: AbortSignal.timeout(9_000), redirect: "follow" });
-    if (!r.ok || !(r.headers.get("content-type") ?? "").includes("html")) return null;
-    const html = (await r.text()).slice(0, 600_000);
-    const main = html.match(/<(article|main)\b[\s\S]*?<\/\1>/i)?.[0] ?? html;
-    const text = main
-      .replace(/<(script|style|noscript|svg|nav|footer|header|form|aside)\b[\s\S]*?<\/\1>/gi, " ")
-      .replace(/<\/(p|div|li|h\d|br|tr)>/gi, "\n").replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&rsquo;|&lsquo;/g, "'").replace(/&quot;|&ldquo;|&rdquo;/g, '"').replace(/&[a-z#0-9]+;/gi, " ")
-      .replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
-    return text.length >= 400 ? text.slice(0, 5000) : null;
-  } catch { return null; }
+  try { if (NOT_A_SOURCE.test(new URL(url).hostname)) return null; } catch { return null; }
+  for (const agent of AGENTS) {
+    try {
+      const r = await fetch(url, { headers: { "User-Agent": agent, Accept: "text/html,application/xhtml+xml", "Accept-Language": "en-US,en;q=0.9" }, signal: AbortSignal.timeout(8_000), redirect: "follow" });
+      if (!r.ok || !(r.headers.get("content-type") ?? "").includes("html")) continue;
+      const html = (await r.text()).slice(0, 600_000);
+      const main = html.match(/<(article|main)\b[\s\S]*?<\/\1>/i)?.[0] ?? html;
+      const text = main
+        .replace(/<(script|style|noscript|svg|nav|footer|header|form|aside)\b[\s\S]*?<\/\1>/gi, " ")
+        .replace(/<\/(p|div|li|h\d|br|tr)>/gi, "\n").replace(/<[^>]+>/g, " ")
+        .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&rsquo;|&lsquo;/g, "'").replace(/&quot;|&ldquo;|&rdquo;/g, '"').replace(/&[a-z#0-9]+;/gi, " ")
+        .replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
+      if (text.length >= 400) return text.slice(0, 5000);
+    } catch { /* try the next one */ }
+  }
+  return null;
 }
 
 const RESEARCH_SYSTEM = `You are the researcher on a private equity trade letter's deal desk. A reporter hands you a deal; you find what the announcement leaves out. Report only what a source states. No analysis, no adjectives, no estimates, nothing from memory. If a source does not say it, you do not say it.`;
@@ -109,6 +117,8 @@ const packetText = (p: Packet) => [
 /** Everything a line about this deal may draw a figure from. */
 const packetMaterial = (p: Packet) => [p.label, p.printed, p.page ?? "", ...p.facts.map((f) => f.text), ...p.history].join(" ");
 const hasReporting = (p: Packet) => Boolean(p.page) || p.facts.length > 0 || p.history.length > 0;
+/** Read at the source tonight: the announcement itself, or facts a search cited. Our own tracker history alone is not that. */
+export const readAtSource = (p: Packet) => Boolean(p.page) || p.facts.length > 0;
 
 function weekContext(c: NewsletterContentV2): string {
   const sb = c.scoreboard;
@@ -136,7 +146,8 @@ export async function stageWrite(_supabase: SupabaseClient, issue: Issue, desk: 
 You are the lead writer on The GP Pulse. The desk's researcher has reported out today's best deals. Each packet below holds the announcement in full, sourced reporting, and the sponsor's earlier deals. Your job is the story at the top of the issue and a take on each reported deal.
 
 THE STORY
-- One story, ${lo} to ${hi} words, in 2 to 4 paragraphs of different lengths. It is about ONE deal: the one whose packet gives you the most to say. Pick it and tell it the way a beat reporter would: who bought what and from whom, then what the announcement left out, then what it means for someone doing deals this size.${weekly ? "\n- This is the Friday issue. You may spend one paragraph, and no more than three figures, on how the week went, using THE WEEK below. The story is still about a deal." : ""}
+- One story, ${lo} to ${hi} words, in 2 to 4 paragraphs of different lengths. It is about ONE deal: the one whose packet gives you the most to say. It must be a deal whose packet holds THE ANNOUNCEMENT or REPORTING; a packet with only the sponsor's earlier deals can carry a take, never the story.
+- Say where the target is based, city and state, in the first paragraph, when its packet states it. Pick it and tell it the way a beat reporter would: who bought what and from whom, then what the announcement left out, then what it means for someone doing deals this size.${weekly ? "\n- This is the Friday issue. You may spend one paragraph, and no more than three figures, on how the week went, using THE WEEK below. The story is still about a deal." : ""}
 - Open on the deal, with the company doing something. Not on a count, a sector, the week, or the market.
 - Every paragraph carries at least one fact from the packet that is not in ALREADY PRINTED. Founding year, who is selling and why, what else the buyer owns in the trade, who else is rolling it up, how the fund's size or age bears on the deal.
 - At most ${5} figures in any paragraph. Never a list of sectors with their counts.
@@ -158,6 +169,8 @@ OUTPUT: JSON only.
   const user = `${packets.map(packetText).join("\n\n")}${context ? `\n\nTHE WEEK:\n${context}` : ""}`;
   const material = new Map(packets.map((p) => [p.key, packetMaterial(p)]));
   const everything = `${[...material.values()].join(" ")} ${context}`;
+  // The story runs only on a deal read at the source tonight. Issue No. 30's Lede rested on tracker fields alone.
+  const sourced = new Set(packets.filter(readAtSource).map((p) => p.key));
 
   const attempt = async (feedback?: string): Promise<Written | null> => {
     const ms = Math.min(75_000, timeLeft() - 8_000);
@@ -169,6 +182,7 @@ OUTPUT: JSON only.
     const p: string[] = [];
     const lead = material.get(w.lead_key);
     if (!lead) p.push(`lead_key "${w.lead_key}" is not one of the packet keys.`);
+    else if (!sourced.has(w.lead_key)) p.push(`The packet for "${w.lead_key}" holds no announcement and no reporting. Write the story on a deal that has one${sourced.size ? `: ${[...sourced].join(" or ")}` : ""}.`);
     const story = w.paragraphs.join(" ");
     const bad = ungrounded(`${w.headline} ${story}`, everything);
     if (bad.length) p.push(`These figures are not in the packets: ${bad.join(", ")}. Remove them or use the packets' figures.`);
@@ -199,7 +213,11 @@ OUTPUT: JSON only.
       notes.push(`Took out ${sentences(w.paragraphs.join(" ")).length - sentences(kept.join(" ")).length} sentence(s) carrying figures that were not in the reporting.`);
       w = { ...w, paragraphs: kept };
     }
-    if (!w || !material.has(w.lead_key) || ungrounded(w.headline, everything).length || words(w.paragraphs.join(" ")) < 100) {
+    if (w && material.has(w.lead_key) && !sourced.has(w.lead_key)) {
+      notes.push(`UNVERIFIED LEDE: the story was written on ${w.lead_key}, which was not read at the source; it does not run.`);
+      w = { ...w, paragraphs: [] };
+    }
+    if (!w || !material.has(w.lead_key) || !w.paragraphs.length || ungrounded(w.headline, everything).length || words(w.paragraphs.join(" ")) < 100) {
       notes.push("The story could not be grounded in the reporting; the first draft's Lede stands.");
       w = w ? { ...w, paragraphs: [] } : null;
     }

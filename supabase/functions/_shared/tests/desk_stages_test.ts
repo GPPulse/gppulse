@@ -106,6 +106,23 @@ Deno.test("write: a figure nobody reported never runs", async () => {
   ok(notes.some((n) => n.includes("could not be grounded")), "and the desk says why");
 });
 
+Deno.test("write: the story only runs on a deal that was read at the source", async () => {
+  startStage();
+  // The lead deal's packet holds nothing but our own tracker history: no announcement, no cited facts.
+  const blind = packets().map((p) => p.key === LEAD ? { ...p, facts: [], history: ["2026-11-20: add-on for FirstRidge Service Partners, Roof Co (Industrials)."] } : p);
+  let sentBack = "";
+  ai.chat = (_k, _system, user) => {
+    if (user.includes("SENT BACK")) sentBack = user;
+    return Promise.resolve(JSON.stringify({ lead_key: LEAD, headline: "Garnett Station's roofing platform buys another brand", paragraphs: ["Home Pride Contractors, the Omaha roofer, has a new owner. FirstRidge Service Partners, the Garnett Station Partners roofing platform, bought the business and the family that ran it stays on to manage the branch under its own name on the trucks and on the invoices that go out to homeowners.", "The seller keeps the name. That is how FirstRidge has bought before, and it is the offer regional roofing founders across the Midwest are now hearing from more than one buyer with a platform to fill and a fund that needs it to keep growing through purchases.", "Our read: founders of regional roofers with a clean book have leverage this winter, because the buyer cannot stop buying. Low conviction on how long that lasts, since the pace depends on lenders staying open to roofing rollups and on storm seasons that keep the backlog full."], takes: [] }));
+  };
+  const notes: string[] = [];
+  const before = issue();
+  const out = await stageWrite(db({}), before, desk(blind), notes) as { content?: NewsletterContentV2 };
+  ok(sentBack.includes("no announcement and no reporting"), "the writer is told to pick a deal that was read");
+  eq(out.content?.editors_note, before.content.editors_note, "the unread story does not replace the Lede");
+  ok(notes.some((n) => n.startsWith("UNVERIFIED LEDE")), "and the desk flags it for the pre-send check");
+});
+
 Deno.test("write: a failed model call changes nothing", async () => {
   startStage();
   ai.chat = () => Promise.reject(new Error("529 overloaded"));
