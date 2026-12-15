@@ -8,6 +8,7 @@ import { lintIssue, lintStyle, tidy } from "../_shared/lint.ts";
 import { isFridayIssue, issueDateLabel, issueDay } from "../_shared/issue-day.ts";
 import { dealContext, DealContext, fileLines, FOUND_VIA_LABEL, FoundVia, intelText, isBelowRadar, isCaughtUp, marketIntel } from "../_shared/intel.ts";
 import { announcedOn, archiveIds, lenderAsSponsor, sameDeal } from "../_shared/tracker.ts";
+import { DESK_ROW_DAYS, pickDeskDeals, printedIn, TrackerDeal } from "../_shared/desk_rows.ts";
 import {
   Article,
   DealRow,
@@ -501,6 +502,23 @@ serve(async (req: Request): Promise<Response> => {
     const reprinted = deals.filter((d) => repeats.has(d) && d.first_seen);
     for (let i = deals.length - 1; i >= 0; i--) if (repeats.has(deals[i])) deals.splice(i, 1);
     if (repeats.size) console.log(`${repeats.size} deals already in the tracker; ${reprinted.length} printed as first-here`);
+    // Tracker rows with no article behind them (entered by hand or by a research pass) join the day's
+    // deals until an issue has carried them. Without this they never print, and they also knock out
+    // the article that later reports the same deal.
+    const deskDeals = new Set<DealRow>();
+    try {
+      const since = new Date(Date.now() - DESK_ROW_DAYS * 86400_000).toISOString();
+      const [{ data: trackerRows }, { data: sentIssues }] = await Promise.all([
+        supabase.from("deals").select("*").is("article_id", null).eq("hidden", false).gte("created_at", since).order("announced_on", { ascending: false }).limit(300),
+        supabase.from("newsletters").select("content").eq("status", "sent").gte("sent_at", new Date(Date.now() - 45 * 86400_000).toISOString()),
+      ]);
+      const picked = pickDeskDeals((trackerRows ?? []) as TrackerDeal[], printedIn((sentIssues ?? []).map((n: { content: unknown }) => n.content)), [...deals, ...reprinted])
+        .filter((d) => !tooBig(d) && !lenderAsSponsor(d));
+      for (const d of picked) { deals.push(d); deskDeals.add(d); }
+      if (picked.length) console.log(`${picked.length} tracker rows with no article added to the issue`);
+    } catch (e) {
+      console.warn("tracker rows not read; the issue runs on the article queue alone:", e instanceof Error ? e.message : e);
+    }
     const verbOf = (d: DealRow) => d.deal_type === "exit" ? "sold" : d.deal_type === "add-on" ? `added ${d.target} to ${d.platform ?? "a platform"}` : d.deal_type === "recap" ? "recapitalized" : d.deal_type === "growth" ? "invested in" : "acquired";
     const radar: RadarItem[] = deals.filter((d) => d.below_radar).map((d) => ({
       headline: d.deal_type === "add-on" ? `${d.sponsor} ${verbOf(d)}` : `${d.sponsor} ${verbOf(d)} ${d.target}`,
@@ -780,7 +798,8 @@ serve(async (req: Request): Promise<Response> => {
     // article carries no date the row says so (date_known, set by the database) and it stays out
     // of every pace count.
     const publishedById = new Map(dealSource.map((a) => [a.id, a.published_at]));
-    const dealRows = deals.map(({ file: _file, first_seen: _fs, ...d }) => ({ ...d, announced_on: announcedOn(publishedById.get((d as DealRow & { article_id?: string }).article_id ?? ""), now).date }));
+    // Tracker rows are already stored; only deals read from articles are saved here.
+    const dealRows = deals.filter((d) => !deskDeals.has(d)).map(({ file: _file, first_seen: _fs, ...d }) => ({ ...d, announced_on: announcedOn(publishedById.get((d as DealRow & { article_id?: string }).article_id ?? ""), now).date }));
     const saveDeals = async () => {
       if (!dealRows.length) return;
       const { error } = await supabase.from("deals").upsert(dealRows, { onConflict: "sponsor,target", ignoreDuplicates: true });
