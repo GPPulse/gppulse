@@ -27,8 +27,10 @@ const market = [
 ];
 const issue = (over: Partial<NewsletterContentV2>): NewsletterContentV2 => ({ ...emptyContent("daily"), market_data: market, ...over });
 
-const SECTION_LABELS = ["The Lede", "Below the Radar", ">Deals<", "Fund closes", ">People<", "Platform watch", "The Scoreboard", ">Headlines<", "Macro &amp; Credit", "Overheard", "The Read", ">Jobs<", "On the Market", "Classifieds"];
+const SECTION_LABELS = ["The Lede", "Below the Radar", ">Deals<", "Fund closes", ">People<", "Platform watch", "The Scoreboard", ">Headlines<", "Macro &amp; Credit", "Overheard", "The Read", ">Jobs<", "On the Market", "Classifieds", ">Funds and people<", ">Elsewhere<"];
 const shown = (html: string) => SECTION_LABELS.filter((l) => html.includes(l));
+// The full-width section headings, in order: each sits on a 2px rule.
+const headings = (html: string) => [...html.matchAll(/border-top:2px solid [^;]+;padding:8px 0 10px 0;[^>]*><span[^>]*>([^<]+)<\/span>/g)].map((m) => m[1].replace("&amp;", "&"));
 
 describe("the lines of the ledger", () => {
   it("says what the target does in a few words, from the summary", () => {
@@ -168,6 +170,49 @@ describe("the issue email", () => {
     expect(html).toContain("Our read:</b> First platform since March.");
     expect(html.match(/Our read:/g)).toHaveLength(1); // a take only where the desk wrote one
     expect(html).toContain("Two deals, both platforms.");
+  });
+
+  it("a busy weekday has six headings under the rundown: the small sections share one, each keeping its own label", () => {
+    const art = (i: number) => ({ id: `a${i}`, title: `Story ${i}`, summary: "A summary.", source: "Example Wire", source_url: `https://example.com/s${i}`, why_it_matters: "Because." }) as never;
+    const item = (i: number) => ({ id: `e${i}`, headline: `Item ${i}`, body: "Body.", url: null, attribution: null }) as never;
+    const busy = issue({
+      editors_note: { headline: "A busy day", paragraphs: ["One."] },
+      below_radar: [{ headline: "Sponsor 9 Capital adds Target 9 Co", body: "x", found_via: "x", source: "x", source_url: null, confirmed: true }],
+      deal_tracker: [deal(1, { featured: true }), deal(2)],
+      fund_tracker: [{ fund_name: "Example Capital Fund II", firm: "Example Capital", amount_millions: 175, target_millions: 150, status: "final_close", strategy: "Buyout", source: "x", source_url: null } as never],
+      people_moves: [art(1)], top_headlines: [art(2)], market_pulse: [art(3)], overheard: [item(1)], jobs: [item(2)],
+      scoreboard: { window_days: 30, sponsors: [], banks: [], sectors: [], platforms: [{ platform: "Platform A", sponsor: "Sponsor A", n: 3 }] } as never,
+      the_read: { title: "A long read", url: "https://example.com/r", source: "Example", take: "Worth it." },
+    });
+    const html = renderIssueEmail(busy, opts);
+    expect(headings(html)).toEqual(["The Lede", "Below the Radar", "Deals", "Funds and people", "Elsewhere", "The Read"]);
+    for (const l of ["Fund closes", "People", "Headlines", "Macro &amp; Credit", "Overheard", "Jobs"]) expect(html).toContain(`>${l}</span>`);
+    // Weekdays: the platform table sits at the foot of Deals, not under its own heading.
+    expect(html).toContain("Add-ons by platform, last 30 days");
+    expect(html).not.toContain("Platform watch");
+    const web = renderToStaticMarkup(createElement(IssueView, { content: busy as never, issueNumber: 30, date: new Date("2026-12-15T11:55:00Z") }));
+    expect(web).toContain("Funds and people");
+    expect(web).toContain("Elsewhere");
+    expect(web).toContain("Add-ons by platform, last 30 days");
+    expect(web).not.toContain("Platform watch");
+    const page = issueMain({ issue_number: 30, subject: "s", sent_at: "2026-12-15T11:55:00Z", edition: "daily", content: busy });
+    expect(page).toContain("<h2>Funds and people</h2><h3>Fund closes</h3>");
+    expect(page).toContain("<h2>Elsewhere</h2>");
+    expect(page).toContain("<h3>Macro &amp; credit</h3>");
+  });
+
+  it("a section alone keeps its own name: a quiet day reads as it did", () => {
+    const art = { id: "a", title: "Rates", summary: "s", source: "x", source_url: null, why_it_matters: "w" } as never;
+    const html = renderIssueEmail(issue({ deal_tracker: [deal(1)], market_pulse: [art] }), opts);
+    expect(headings(html)).toEqual(["Deals", "Macro & Credit"]);
+    expect(html).not.toMatch(/Elsewhere|Funds and people/);
+  });
+
+  it("Friday keeps the Scoreboard as its own section", () => {
+    const sb = { window_days: 30, sponsors: [{ sponsor: "Sponsor A", n: 4 }], banks: [], sectors: [], platforms: [{ platform: "Platform A", sponsor: "Sponsor A", n: 3 }] } as never;
+    const html = renderIssueEmail(issue({ edition: "weekly", deal_tracker: [deal(1)], scoreboard: sb }), opts);
+    expect(headings(html)).toContain("The Scoreboard");
+    expect(html).not.toContain("Add-ons by platform, last 30 days");
   });
 
   it("an issue with every optional section empty is still a whole letter", () => {
