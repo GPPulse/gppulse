@@ -165,6 +165,13 @@ function fundLine(f) {
   return `<li><strong>${esc(f.firm)}</strong>, ${esc(f.fund_name)} <span class="m">(${meta})</span>${f.summary ? `<br>${esc(f.summary)}` : ""}</li>`;
 }
 
+/** Two or more parts: one h2 for the group, each part's own h2 demoted to h3. One part: as it was. */
+function grouped(heading, parts) {
+  const list = parts.filter(Boolean);
+  if (list.length < 2) return list.join("");
+  return `<h2>${esc(heading)}</h2>` + list.map((h) => h.replace(/<h2>/g, "<h3>").replace(/<\/h2>/g, "</h3>")).join("");
+}
+
 export function issueMain(n, { proof = null, source = "issue" } = {}) {
   const c = n.content && typeof n.content === "object" ? n.content : {};
   const arr = (k) => (Array.isArray(c[k]) ? c[k] : []);
@@ -182,14 +189,19 @@ export function issueMain(n, { proof = null, source = "issue" } = {}) {
     arr("below_radar").length ? `<h2>Below the Radar</h2><p class="m">Deals you won't read anywhere else.</p><ul>${arr("below_radar").map((r) => `<li><strong>${esc(r.headline)}</strong>${r.body ? `<br>${esc(r.body)}` : ""}${r.take && r.take !== r.body ? `<br><em>Our read:</em> ${esc(r.take)}` : ""}</li>`).join("")}</ul>` : "",
     arr("weekend_reads").length ? `<h2>Weekend Reading</h2><ol>${arr("weekend_reads").map((r) => `<li><strong><a href="${esc(r.url)}" rel="noopener">${esc(r.title)}</a></strong> <span class="m">(${esc(r.publisher)})</span><br>${esc(r.note)}</li>`).join("")}</ol>` : "",
     dealLedger(arr("deal_tracker")),
-    arr("fund_tracker").length ? `<h2>Fund closes</h2><ul>${arr("fund_tracker").map(fundLine).join("")}</ul>` : "",
-    heads("People", arr("people_moves"), "Why it matters"),
-    heads("Headlines", arr("top_headlines"), "Why it matters"),
-    items("On the market", arr("on_the_market")),
-    heads("Macro &amp; credit", arr("market_pulse"), "For the LMM"),
-    items("Overheard", arr("overheard")),
+    // Same grouping as the email: the small sections share a heading; a part alone keeps its own.
+    grouped("Funds and people", [
+      arr("fund_tracker").length ? `<h2>Fund closes</h2><ul>${arr("fund_tracker").map(fundLine).join("")}</ul>` : "",
+      heads("People", arr("people_moves"), "Why it matters"),
+    ]),
+    grouped("Elsewhere", [
+      items("On the market", arr("on_the_market")),
+      heads("Headlines", arr("top_headlines"), "Why it matters"),
+      heads("Macro &amp; credit", arr("market_pulse"), "For the LMM"),
+      items("Overheard", arr("overheard")),
+      items("Jobs", arr("jobs")),
+    ]),
     c.the_read ? `<h2>The Read</h2><p><strong>${link(c.the_read.url, c.the_read.title)}</strong> <span class="m">${esc(c.the_read.source)}</span><br>${esc(c.the_read.take)}</p>` : "",
-    items("Jobs", arr("jobs")),
     c.closing_line ? `<p><em>${esc(c.closing_line)}</em></p>` : "",
     forwardBlock(issuePath(n), n.subject),
     `<p><a href="/archive">All issues</a> · <a href="/deals">Deal tracker</a> · <a href="/deals/roundups">Weekly roundups</a> · <a href="/#subscribe">Subscribe free</a></p>`,
