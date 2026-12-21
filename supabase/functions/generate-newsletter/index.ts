@@ -8,6 +8,7 @@ import { lintIssue, lintStyle, tidy } from "../_shared/lint.ts";
 import { isFridayIssue, issueDateLabel, issueDay } from "../_shared/issue-day.ts";
 import { dealContext, DealContext, fileLines, FOUND_VIA_LABEL, FoundVia, intelText, isBelowRadar, isCaughtUp, marketIntel } from "../_shared/intel.ts";
 import { announcedOn, archiveIds, lenderAsSponsor, sameDeal } from "../_shared/tracker.ts";
+import { priorRun, radarRanBefore, ranBefore, REPEAT_DAYS } from "../_shared/repeats.ts";
 import { DESK_ROW_DAYS, pickDeskDeals, printedIn, TrackerDeal } from "../_shared/desk_rows.ts";
 import {
   Article,
@@ -241,7 +242,7 @@ HARD RULES
 - FIRST HERE. A deal marked FIRST HERE was in our tracker before anyone reported it. Say so plainly, once, with the date ("we had this on Nov 18"). Do not say how we had it, and do not gloat.
 - THE READ is a piece worth fifteen minutes: reporting, data or an argument. A press release, a promotional webcast or anything you would describe as having "no new data" is not. If no candidate qualifies, return null. An empty slot beats a weak pick.
 ${input.edition === "weekly" ? `
-FRIDAY RULES. The keeper issue. The Lede is 3–4 paragraphs on what the week showed, told through the two or three deals that show it best, each named. The Scoreboard is evidence, used sparingly: at most five figures in a paragraph, and never a list of sectors with their counts. Open on a deal. The subject names a company or a sponsor from the week and says what happened.` : ""}
+FRIDAY RULES. The keeper issue. The Lede is 1–2 short paragraphs (150 words at most) on what the week showed, told through the two or three deals that show it best, each named. The Scoreboard is evidence, used sparingly: at most five figures in a paragraph, and never a list of sectors with their counts. Open on a deal. The subject names a company or a sponsor from the week and says what happened.` : ""}
 - LENGTH. Takes are uneven on purpose. Across the issue: most are one sentence, some under twelve words; the one or two deals with a real story get three or four sentences; a deal with nothing specific to say gets no take at all. No two neighbouring takes the same shape.
 
 OUTPUT (JSON only, no prose outside it):
@@ -249,8 +250,8 @@ OUTPUT (JSON only, no prose outside it):
   "subject": "6–10 words, lowercase except proper nouns, per the rules above.",
   "preheader": "One sentence, max 90 chars, extending the subject without repeating it.",
   "editors_note": {
-    "headline": "5–9 words. A claim, not a topic.",
-    "paragraphs": ["2–3 paragraphs of different lengths (one may be two sentences; none over 100 words). One story, explained by mechanism: what it says about sourcing, add-on strategy, seller behavior, lender appetite, or exits in the LMM. Use THE FILE facts and the scoreboard counts. End with a conviction-tagged call ('Our read: …' / 'High conviction: …' / 'Watch: …')."]
+    "headline": "5–9 words. A claim, not a topic. When the deal's price or multiple is in the material, the headline carries it.",
+    "paragraphs": ["${input.edition === "weekly" ? "1–2 paragraphs, 90–150 words in all" : "1 paragraph, 45–75 words; a second only if it is one sentence"}. Busy readers on a phone: the first sentence says who bought what from whom and the price, when the material has one. One story, explained by mechanism: what it says about sourcing, seller behavior, or exits in the LMM. End with a conviction-tagged call ('Our read: …' / 'High conviction: …' / 'Watch: …') in one sentence."]
   },
   "headline_takes": [ {"index":1,"why_it_matters":"For a $2–25M EBITDA investor. Length varies, see LENGTH."} ],
   "radar_takes": [ {"index":1,"take":"Why this deal matters, using THE FILE. Length varies."} ],
@@ -304,7 +305,7 @@ ${input.weekStats ? `\nTHIS WEEK (computed from the tracker):\n${input.weekStats
 
 // Sponsors whose flagship funds are well above our readers' range. A deal stays if any named
 // sponsor is not on this list (a smaller co-investor or seller makes it relevant).
-const LARGE_SPONSOR = /^(the )?(charlesbank|cpp investments|canada pension plan|lee equity|webster equity|birch hill|blackstone|kkr|kohlberg kravis roberts|carlyle|apollo|tpg|bain capital|advent international|warburg pincus|cvc|eqt|thoma bravo|vista equity|silver lake|hellman & friedman|hellman and friedman|clayton,? dubilier & rice|cd&r|platinum equity|clearlake|new mountain|american securities|madison dearborn|mdp|gtcr|veritas capital|genstar|audax|h\.?i\.?g\.?|leonard green|providence equity|permira|cinven|apax|brookfield|ares|stone point|onex|berkshire partners|ta associates|general atlantic|insight partners|francisco partners|golden gate capital|oak hill|kelso|welsh,? carson|wcas|roark|l catterton|partners group|mubadala|temasek|gic|adia|cppib|omers|ontario teachers)\b/i;
+const LARGE_SPONSOR = /^(the )?(charlesbank|cpp investments|canada pension plan|lee equity|webster equity|birch hill|blackstone|kkr|kohlberg kravis roberts|carlyle|apollo|tpg|bain capital|advent(?: international)?(?=\s*$)|advent international|warburg pincus|cvc|eqt|thoma bravo|vista equity|silver lake|hellman & friedman|hellman and friedman|clayton,? dubilier & rice|cd&r|platinum equity|clearlake|new mountain|american securities|madison dearborn|mdp|gtcr|veritas capital|genstar|audax|h\.?i\.?g\.?|leonard green|providence equity|permira|cinven|apax|brookfield|ares|stone point|onex|berkshire partners|ta associates|general atlantic|insight partners|francisco partners|golden gate capital|oak hill|kelso|welsh,? carson|wcas|roark|l catterton|partners group|mubadala|temasek|gic|adia|cppib|omers|ontario teachers)\b/i;
 
 // ---------------------------------------------------------------------------
 // Handler
@@ -654,6 +655,20 @@ serve(async (req: Request): Promise<Response> => {
         ...(sectorPaceKnown ? [] : [`By sector: ${Object.entries(bySector).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ") || "n/a"}`]),
         `Fund closes: ${closes.length}${raised ? ` totaling $${Math.round(raised)}M` : ""}; funds newly in market: ${funds.filter((f) => f.status === "launched").length}`,
       ].join("\n");
+    }
+
+    // No repeats: a deal any issue sent in the last REPEAT_DAYS days carried does not run again.
+    // Checked before the writing pass so the Lede and the takes are never written on a repeat.
+    {
+      const since = new Date(now); since.setDate(since.getDate() - REPEAT_DAYS);
+      const { data: sentIssues } = await supabase.from("newsletters").select("content").eq("status", "sent").gte("sent_at", since.toISOString());
+      const prior = priorRun(sentIssues as { content: never }[] | null);
+      const before = announced.length + radar.length;
+      announced = announced.filter((d) => !ranBefore(d.target, prior));
+      for (let i = radar.length - 1; i >= 0; i--) if (radarRanBefore(radar[i].headline, prior)) radar.splice(i, 1);
+      const dropped = before - announced.length - radar.length;
+      // A note, not a quality flag: flags hold the issue for the editor.
+      if (dropped) console.log(`Repeat check: ${dropped} item(s) already ran in an issue sent in the last ${REPEAT_DAYS} days and were left out.`);
     }
 
     // Headlines that became tracker rows would print twice.

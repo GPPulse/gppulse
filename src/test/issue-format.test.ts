@@ -27,8 +27,10 @@ const market = [
 ];
 const issue = (over: Partial<NewsletterContentV2>): NewsletterContentV2 => ({ ...emptyContent("daily"), market_data: market, ...over });
 
-const SECTION_LABELS = ["The Lede", "Below the Radar", ">Deals<", "Fund closes", ">People<", "Platform watch", "The Scoreboard", ">Headlines<", "Macro &amp; Credit", "Overheard", "The Read", ">Jobs<", "On the Market", "Classifieds"];
+const SECTION_LABELS = ["The Lede", "Below the Radar", ">Deals<", "Fund closes", ">People<", "Platform watch", "The Scoreboard", ">Headlines<", "Macro &amp; Credit", "Overheard", "The Read", ">Jobs<", "On the Market", "Classifieds", ">Funds and people<", ">Elsewhere<"];
 const shown = (html: string) => SECTION_LABELS.filter((l) => html.includes(l));
+// The full-width section headings, in order: each sits on a 2px rule.
+const headings = (html: string) => [...html.matchAll(/border-top:2px solid [^;]+;padding:8px 0 10px 0;[^>]*><span[^>]*>([^<]+)<\/span>/g)].map((m) => m[1].replace("&amp;", "&"));
 
 describe("the lines of the ledger", () => {
   it("says what the target does in a few words, from the summary", () => {
@@ -100,8 +102,26 @@ describe("the rundown", () => {
     ]);
   });
   it("counts scoops, and says 'this week' on Friday", () => {
-    expect(dealCountLine({ edition: "weekly", deal_tracker: [deal(1), deal(2)], below_radar: [{ headline: "h", body: null, found_via: "x", source: "x", source_url: null, confirmed: true }] })).toBe("3 deals this week: 2 platforms, 1 reported only here.");
+    expect(dealCountLine({ edition: "weekly", deal_tracker: [deal(1), deal(2)], below_radar: [{ headline: "h", body: null, found_via: "x", source: "x", source_url: null, confirmed: true }] })).toBe("2 deals this week: 2 platforms. Plus 1 reported only here.");
     expect(dealCountLine({ edition: "daily", deal_tracker: [deal(1)], below_radar: [] })).toBe("1 deal today.");
+  });
+  it("prints one set of numbers: the rundown, the Deals heading and the group headings agree", () => {
+    // Issue No. 30 said 41 in the rundown, 40 on the Deals heading, and 16 against the rundown's 13 platforms.
+    const tracker = [
+      ...Array.from({ length: 13 }, (_, i) => deal(i)),
+      ...Array.from({ length: 24 }, (_, i) => deal(100 + i, { deal_type: "add-on", platform: `Platform ${i}` })),
+      deal(200, { deal_type: "growth" }), deal(201, { deal_type: "growth" }), deal(202, { deal_type: "carve-out" }),
+      deal(300, { target: "" }), // a row the ledger cannot print is not counted anywhere
+    ];
+    const c = issue({ deal_tracker: tracker, below_radar: [{ headline: "A adds B", body: null, found_via: "x", source: "x", source_url: null, confirmed: true }] });
+    expect(dealCountLine(c)).toBe("40 deals today: 13 platforms, 24 add-ons, 2 growth investments, 1 carve-out. Plus 1 reported only here.");
+    const groups = dealGroups(c.deal_tracker);
+    expect(groups.reduce((s, g) => s + g.count, 0)).toBe(40);
+    expect(groups.map((g) => [g.label, g.count, g.detail])).toEqual([["Platforms and new investments", 16, "13 platforms, 2 growth investments, 1 carve-out"], ["Add-ons", 24, ""]]);
+    const html = renderIssueEmail(c, opts);
+    expect(html).toContain("41 today · 5 worth your time"); // the section counts the scoop too
+    expect(html).toContain("All 41 deals today, with terms and advisors");
+    expect(dealCountLine({ edition: "daily", deal_tracker: [], below_radar: c.below_radar })).toBe("1 deal today, reported only here.");
   });
   it("falls back to funds and people, and prints nothing when there is nothing", () => {
     const c = issue({
@@ -161,13 +181,57 @@ describe("the issue email", () => {
     const html = renderIssueEmail(two, opts);
     expect(shown(html)).toEqual(["The Lede", ">Deals<"]);
     expect(html).toContain("2 deals today: 2 platforms.");
-    expect(html).toContain("Platforms</b>");
     expect(html).not.toMatch(/Add-ons|Exits|n\/d|announced today/);
-    expect(html).toContain("<b>Sponsor 1 Capital</b> buys ");
+    // The lead deal is told in the Lede; the list carries the other one.
+    expect(html).toContain("<b>Sponsor 2 Capital buys</b> ");
+    expect(html).not.toContain("<b>Sponsor 1 Capital buys</b>");
     expect(html).toContain("distributor of replacement parts for commercial fleets");
-    expect(html).toContain("Our read:</b> First platform since March.");
-    expect(html.match(/Our read:/g)).toHaveLength(1); // a take only where the desk wrote one
     expect(html).toContain("Two deals, both platforms.");
+  });
+
+  it("a busy weekday has six headings under the rundown: the small sections share one, each keeping its own label", () => {
+    const art = (i: number) => ({ id: `a${i}`, title: `Story ${i}`, summary: "A summary.", source: "Example Wire", source_url: `https://example.com/s${i}`, why_it_matters: "Because." }) as never;
+    const item = (i: number) => ({ id: `e${i}`, headline: `Item ${i}`, body: "Body.", url: null, attribution: null }) as never;
+    const busy = issue({
+      editors_note: { headline: "A busy day", paragraphs: ["One."] },
+      below_radar: [{ headline: "Sponsor 9 Capital adds Target 9 Co", body: "x", found_via: "x", source: "x", source_url: null, confirmed: true }],
+      deal_tracker: [deal(1, { featured: true }), deal(2)],
+      fund_tracker: [{ fund_name: "Example Capital Fund II", firm: "Example Capital", amount_millions: 175, target_millions: 150, status: "final_close", strategy: "Buyout", source: "x", source_url: null } as never],
+      people_moves: [art(1)], top_headlines: [art(2)], market_pulse: [art(3)], overheard: [item(1)], jobs: [item(2)],
+      scoreboard: { window_days: 30, sponsors: [], banks: [], sectors: [], platforms: [{ platform: "Platform A", sponsor: "Sponsor A", n: 3 }] } as never,
+      the_read: { title: "A long read", url: "https://example.com/r", source: "Example", take: "Worth it." },
+    });
+    const html = renderIssueEmail(busy, opts);
+    // Below the Radar runs inside Deals, ranked with the rest.
+    expect(headings(html)).toEqual(["The Lede", "Deals", "Funds and people", "Elsewhere", "The Read"]);
+    expect(html).toContain("Sponsor 9 Capital adds Target 9 Co</b>");
+    for (const l of ["Fund closes", "People", "Headlines", "Macro &amp; Credit", "Overheard", "Jobs"]) expect(html).toContain(`>${l}</span>`);
+    // The platform table is on the web issue only; the email keeps Deals short.
+    expect(html).not.toContain("Add-ons by platform");
+    expect(html).not.toContain("Platform watch");
+    const web = renderToStaticMarkup(createElement(IssueView, { content: busy as never, issueNumber: 30, date: new Date("2026-12-15T11:55:00Z") }));
+    expect(web).toContain("Funds and people");
+    expect(web).toContain("Elsewhere");
+    expect(web).toContain("Add-ons by platform, last 30 days");
+    expect(web).not.toContain("Platform watch");
+    const page = issueMain({ issue_number: 30, subject: "s", sent_at: "2026-12-15T11:55:00Z", edition: "daily", content: busy });
+    expect(page).toContain("<h2>Funds and people</h2><h3>Fund closes</h3>");
+    expect(page).toContain("<h2>Elsewhere</h2>");
+    expect(page).toContain("<h3>Macro &amp; credit</h3>");
+  });
+
+  it("a section alone keeps its own name: a quiet day reads as it did", () => {
+    const art = { id: "a", title: "Rates", summary: "s", source: "x", source_url: null, why_it_matters: "w" } as never;
+    const html = renderIssueEmail(issue({ deal_tracker: [deal(1)], market_pulse: [art] }), opts);
+    expect(headings(html)).toEqual(["Deals", "Macro & Credit"]);
+    expect(html).not.toMatch(/Elsewhere|Funds and people/);
+  });
+
+  it("Friday keeps the Scoreboard as its own section", () => {
+    const sb = { window_days: 30, sponsors: [{ sponsor: "Sponsor A", n: 4 }], banks: [], sectors: [], platforms: [{ platform: "Platform A", sponsor: "Sponsor A", n: 3 }] } as never;
+    const html = renderIssueEmail(issue({ edition: "weekly", deal_tracker: [deal(1)], scoreboard: sb }), opts);
+    expect(headings(html)).toContain("The Scoreboard");
+    expect(html).not.toContain("Add-ons by platform, last 30 days");
   });
 
   it("an issue with every optional section empty is still a whole letter", () => {
@@ -184,7 +248,7 @@ describe("the issue email", () => {
     expect(html).not.toMatch(/undefined|null|NaN/);
   });
 
-  it("an issue with thirty deals stays under the clipping limit with every deal on it", () => {
+  it("an issue with thirty deals picks five (eight on Friday), names the rest on a strip and links to all of them", () => {
     const types: DealRow["deal_type"][] = ["platform", "add-on", "exit", "growth", "add-on"];
     const sectors = ["Industrials", "Healthcare", "Business Services", "Consumer"];
     const thirty = Array.from({ length: 30 }, (_, i) => deal(i + 1, {
@@ -195,9 +259,14 @@ describe("the issue email", () => {
     for (const edition of ["daily", "weekly"] as const) {
       const html = renderIssueEmail(issue({ edition, deal_tracker: thirty, editors_note: { headline: "Thirty deals", paragraphs: ["One.", "Two.", "Three."] } }), opts);
       expect(html.length).toBeLessThan(LIMIT);
-      for (let i = 1; i <= 30; i++) expect(html).toContain(`Target ${i} Co<`);
-      expect(html).toContain(`30 ${edition === "weekly" ? "this week" : "today"}`);
-      expect(html).toContain("Serial Sponsor 0</b>");
+      const picked = edition === "weekly" ? 8 : 5;
+      expect(html.match(/<span class="m" style="color:[^"]+;">\d+\.<\/span>/g)).toHaveLength(picked);
+      // The strip names up to twelve buyers per line and counts the rest; the web issue has them all.
+      expect(html).toMatch(/Target 30 Co|and \d+ more/);
+      expect(html).toContain(`30 ${edition === "weekly" ? "this week" : "today"} · ${picked} worth your time`);
+      expect(html).toContain("Add-ons (");
+      expect(html).toContain("Serial Sponsor 0 <span"); // one entry per sponsor, its add-ons after it
+      expect(html).toContain(`All 30 deals ${edition === "weekly" ? "this week" : "today"}`);
       expect(html).toContain("Unsubscribe");
     }
   });
@@ -206,8 +275,8 @@ describe("the issue email", () => {
     const many = Array.from({ length: 140 }, (_, i) => deal(i + 1, { editor_take: "A take of ordinary length, about what the desk writes under a deal it has something to say about." }));
     const html = renderIssueEmail(issue({ deal_tracker: many }), opts);
     expect(html.length).toBeLessThan(LIMIT);
-    expect(html).toContain("100 more in ");
-    expect(html).toContain("140 today");
+    expect(html).toContain("140 today · 5 worth your time");
+    expect(html).toContain("and 123 more"); // 135 not picked: the strip names twelve, then counts
     expect(html).toContain("https://thegppulse.com/unsubscribe?token=t");
   });
 

@@ -33,6 +33,26 @@ const Label = ({ children, sub }: { children: React.ReactNode; sub?: string }) =
   </div>
 );
 
+// Several small sections under one heading, each keeping its own name as a small label inside.
+// A part that is alone runs under its own name. Same rule as the email (grouped() in email.ts).
+interface Part { name: string; sub?: string; body: React.ReactNode }
+const SubLabel = ({ name, sub }: { name: string; sub?: string }) => (
+  <p className="font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-muted-foreground mb-1.5">
+    {name}{sub && <span className="normal-case tracking-normal font-normal"> &nbsp;{sub}</span>}
+  </p>
+);
+function Grouped({ heading, parts }: { heading: string; parts: (Part | null)[] }) {
+  const list = parts.filter((p): p is Part => Boolean(p));
+  if (!list.length) return null;
+  if (list.length === 1) return <section className="px-5 md:px-8"><Label sub={list[0].sub}>{list[0].name}</Label>{list[0].body}</section>;
+  return (
+    <section className="px-5 md:px-8">
+      <Label>{heading}</Label>
+      {list.map((p) => <div key={p.name} className="mt-5 first:mt-0"><SubLabel name={p.name} sub={p.sub} />{p.body}</div>)}
+    </section>
+  );
+}
+
 const Ext = ({ href, children, className }: { href?: string | null; children: React.ReactNode; className?: string }) =>
   href ? (
     <a href={href} target="_blank" rel="noopener noreferrer" className={cn("font-bold border-b border-foreground hover:bg-foreground hover:text-background transition-colors", className)}>
@@ -79,8 +99,22 @@ function BelowRadar({ items }: { items?: RadarItem[] }) {
   );
 }
 
+function PlatformWatch({ sb }: { sb?: Scoreboard | null }) {
+  const rows = sb?.platforms ?? [];
+  if (!rows.length) return null;
+  return (
+    <div className="mt-5">
+      <SubLabel name={`Add-ons by platform, last ${sb!.window_days} days`} />
+      <ul className="divide-y divide-border/40 text-[13px]">
+        {rows.map((p, i) => <li key={i} className="flex justify-between gap-3 py-1"><span>{p.platform} <span className="text-muted-foreground">{p.sponsor}</span></span><span className="font-bold">{p.n}</span></li>)}
+      </ul>
+    </div>
+  );
+}
+
 function ScoreboardView({ sb, weekly }: { sb?: Scoreboard | null; weekly?: boolean }) {
-  if (!sb) return null;
+  // Weekdays: the platform table runs at the foot of Deals instead.
+  if (!sb || !weekly) return null;
   const platforms = { title: "Add-ons by platform", rows: (sb.platforms ?? []).map((p) => ({ k: <>{p.platform} <span className="text-muted-foreground">{p.sponsor}</span></>, v: p.n as React.ReactNode })) };
   // Weekdays carry the platform count only; the full tables run on Friday.
   const cols: { title: string; rows: { k: React.ReactNode; v: React.ReactNode }[] }[] = (weekly ? [
@@ -134,11 +168,9 @@ function Rundown({ content }: { content: NewsletterContentV2 }) {
   );
 }
 
-function Headlines({ items, title = "Headlines", takeLabel = "Why it matters" }: { items: Article[]; title?: string; takeLabel?: string }) {
+function storiesPart(items: Article[], name: string, takeLabel = "Why it matters"): Part | null {
   if (!items?.length) return null;
-  return (
-    <section className="px-5 md:px-8">
-      <Label>{title}</Label>
+  return { name, body: (
       <div className="divide-y divide-border/40">
         {items.map((a, i) => (
           <div key={a.id ?? i} className="py-2.5 first:pt-0">
@@ -148,8 +180,7 @@ function Headlines({ items, title = "Headlines", takeLabel = "Why it matters" }:
           </div>
         ))}
       </div>
-    </section>
-  );
+  ) };
 }
 
 // One deal: the line (buyer, target, what it does), the data line under it, a take if the desk wrote one.
@@ -169,7 +200,7 @@ function Entry({ x }: { x: LedgerEntry }) {
   );
 }
 
-function Deals({ deals, weekly }: { deals: DealRow[]; weekly?: boolean }) {
+function Deals({ deals, weekly, sb }: { deals: DealRow[]; weekly?: boolean; sb?: Scoreboard | null }) {
   const groups = dealGroups(deals as never, weekly);
   if (!groups.length) return null;
   const n = groups.reduce((s, g) => s + g.count, 0);
@@ -178,7 +209,7 @@ function Deals({ deals, weekly }: { deals: DealRow[]; weekly?: boolean }) {
       <Label sub={`${n} ${weekly ? "this week" : "today"}`}>Deals</Label>
       {groups.map((g) => (
         <div key={g.key} className="mt-4 first:mt-0">
-          <p className="text-[13px] mb-1"><b>{g.label}</b> <span className="text-muted-foreground">{g.count}</span></p>
+          <p className="text-[13px] mb-1"><b>{g.label}</b> <span className="text-muted-foreground">{g.count}{g.detail ? ` · ${g.detail}` : ""}</span></p>
           <div className="divide-y divide-border/40">
             {g.blocks.flatMap((b, bi) => b.kind === "sponsor"
               ? [(
@@ -196,16 +227,15 @@ function Deals({ deals, weekly }: { deals: DealRow[]; weekly?: boolean }) {
           </div>
         </div>
       ))}
+      {!weekly && <PlatformWatch sb={sb} />}
     </section>
   );
 }
 
-function Funds({ funds }: { funds: FundRow[] }) {
+function fundsPart(funds: FundRow[]): Part | null {
   const ledger = fundLedger(funds as never);
   if (!ledger.length) return null;
-  return (
-    <section className="px-5 md:px-8">
-      <Label sub="raised against target">Fund closes</Label>
+  return { name: "Fund closes", sub: "raised against target", body: (
       <table className="w-full text-sm">
         <tbody className="divide-y divide-border/40">
           {ledger.map((f, i) => (
@@ -222,17 +252,14 @@ function Funds({ funds }: { funds: FundRow[] }) {
           ))}
         </tbody>
       </table>
-    </section>
-  );
+  ) };
 }
 
-function People({ items }: { items: Article[] }) {
+function peoplePart(items: Article[]): Part | null {
   const groups = peopleByFirm(items as never);
   if (!groups.length) return null;
   const move = (m: { text: string; url: string | null }, i: number) => <p key={i}>{m.url ? <a href={m.url} target="_blank" rel="noopener noreferrer" className="underline">{m.text}</a> : m.text}</p>;
-  return (
-    <section className="px-5 md:px-8">
-      <Label>People</Label>
+  return { name: "People", body: (
       <table className="w-full text-[13.5px] leading-snug">
         <tbody className="divide-y divide-border/40">
           {groups.map((g, i) => g.firm
@@ -240,15 +267,12 @@ function People({ items }: { items: Article[] }) {
             : <tr key={i}><td colSpan={2} className="py-2 space-y-1">{g.moves.map(move)}</td></tr>)}
         </tbody>
       </table>
-    </section>
-  );
+  ) };
 }
 
-function Items({ title, sub, items, boxed }: { title: string; sub?: string; items: EditorItem[]; boxed?: boolean }) {
+function itemsPart(items: EditorItem[], name: string, sub?: string, boxed?: boolean): Part | null {
   if (!items?.length) return null;
-  return (
-    <section className="px-5 md:px-8">
-      <Label sub={sub}>{title}</Label>
+  return { name, sub, body: (
       <div className={cn(boxed ? "space-y-2" : "divide-y divide-border/40")}>
         {items.map((it) => (
           <div key={it.id} className={cn("text-sm leading-relaxed", boxed ? "bg-secondary border border-border/60 px-3.5 py-2.5" : "py-2")}>
@@ -258,8 +282,7 @@ function Items({ title, sub, items, boxed }: { title: string; sub?: string; item
           </div>
         ))}
       </div>
-    </section>
-  );
+  ) };
 }
 
 // Paid placements, shown on the archive page as they ran in the email. Links go through /go so
@@ -323,15 +346,17 @@ export function IssueView({ content: c, issueNumber, date, className, compact, i
         )}
         <Partner units={c.partners} placement="presenting" issueId={issueId} />
         <BelowRadar items={c.below_radar} />
-        <Deals deals={c.deal_tracker} weekly={weekly} />
+        <Deals deals={c.deal_tracker} weekly={weekly} sb={c.scoreboard} />
         <Partner units={c.partners} placement="mid" issueId={issueId} />
-        <Items title="On the market" sub="processes we're hearing about" items={c.on_the_market} boxed />
-        <Funds funds={c.fund_tracker} />
-        <People items={c.people_moves} />
+        <Grouped heading="Funds and people" parts={[fundsPart(c.fund_tracker), peoplePart(c.people_moves)]} />
         <ScoreboardView sb={c.scoreboard} weekly={weekly} />
-        <Headlines items={c.top_headlines} title="Headlines" />
-        <Headlines items={c.market_pulse} title="Macro & credit" takeLabel="For the LMM" />
-        <Items title="Overheard" items={c.overheard} />
+        <Grouped heading="Elsewhere" parts={[
+          itemsPart(c.on_the_market, "On the market", "processes we're hearing about", true),
+          storiesPart(c.top_headlines, "Headlines"),
+          storiesPart(c.market_pulse, "Macro & credit", "For the LMM"),
+          itemsPart(c.overheard, "Overheard"),
+          itemsPart(c.jobs, "Jobs", "open seats in the LMM"),
+        ]} />
         {(c.weekend_reads ?? []).length > 0 && (
           <section className="px-5 md:px-8">
             <Label sub="the week's best long reads, picked by the desk">Weekend reading</Label>
@@ -356,7 +381,6 @@ export function IssueView({ content: c, issueNumber, date, className, compact, i
             </div>
           </section>
         )}
-        <Items title="Jobs" sub="open seats in the LMM" items={c.jobs} />
         <Classifieds units={c.partners} issueId={issueId} />
 
         <section className="px-5 md:px-8">

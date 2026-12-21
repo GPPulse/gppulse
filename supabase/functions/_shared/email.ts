@@ -19,7 +19,7 @@ import {
   RadarItem,
   Scoreboard,
 } from "./content.ts";
-import { dealGroups, fundLedger, LedgerEntry, LedgerGroup, peopleByFirm, publisher, quoteCells, rundown } from "./layout.ts";
+import { compactDeals, dealGroups, fundLedger, LedgerEntry, LedgerGroup, peopleByFirm, priceLine, publisher, quoteCells, rundown, StripItem, TopItem } from "./layout.ts";
 import { partnerLink } from "./partners.ts";
 import { mailLink } from "./links.ts";
 
@@ -99,6 +99,19 @@ const section = (name: string, sub: string | undefined, inner: string) => `
 ${inner}
 </td></tr>`;
 
+/**
+ * Several small sections under one heading. Each part keeps its own name as a small label inside.
+ * A part that is alone runs under its own name, so a quiet day reads exactly as it did.
+ */
+interface Part { name: string; sub?: string; body: string }
+const grouped = (heading: string, parts: (Part | null)[]) => {
+  const list = parts.filter((p): p is Part => Boolean(p?.body));
+  if (!list.length) return "";
+  if (list.length === 1) return section(list[0].name, list[0].sub, list[0].body);
+  return section(heading, undefined, list.map((p, i) =>
+    `<div style="margin:${i ? 18 : 0}px 0 6px 0;">${label(p.name, 10, MUTED, "m")}${p.sub ? `<span class="m" style="font-size:11px;color:${MUTED};">&nbsp;&nbsp;${e(p.sub)}</span>` : ""}</div>${p.body}`).join(""));
+};
+
 /** Rows of a ledger: one <tr> per item with a hairline under it. */
 const rows = (items: string[]) =>
   items.length ? `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${items.map((h, i) => `<tr><td class="l" style="padding:${i ? 9 : 0}px 0 9px 0;border-bottom:1px solid ${LINE};font-family:${SANS};">${h}</td></tr>`).join("")}</table>` : "";
@@ -147,12 +160,17 @@ function lede(c: NewsletterContentV2, greeting: string): string {
   const paras = (note.paragraphs ?? []).filter(Boolean)
     .map((p) => `<p class="k" style="font-family:${SERIF};font-size:16px;line-height:1.6;color:${INK};margin:12px 0 0 0;">${e(p)}</p>`)
     .join("");
-  return section("The Lede", undefined, `${greeting ? `<div class="m" style="font-size:13px;color:${MUTED};margin-bottom:6px;">${greeting}</div>` : ""}<h2 class="k" style="font-family:${SERIF};font-size:23px;line-height:1.25;font-weight:700;color:${INK};margin:0;">${e(note.headline)}</h2>${paras}`);
+  // The number goes first: price and multiple of the deal the Lede is about, worked out from the
+  // tracker row so it prints even when the story leaves it for later.
+  const lead = (c.deal_tracker ?? []).find((d) => d.featured);
+  const price = lead && note.paragraphs?.length ? priceLine(lead) : [];
+  const priceRow = price.length ? `<div class="k" style="margin-top:6px;font-family:${SANS};font-size:13px;font-weight:700;letter-spacing:0.3px;color:${INK};">${price.map(e).join(DOT)}</div>` : "";
+  return section("The Lede", undefined, `${greeting ? `<div class="m" style="font-size:13px;color:${MUTED};margin-bottom:6px;">${greeting}</div>` : ""}<h2 class="k" style="font-family:${SERIF};font-size:23px;line-height:1.25;font-weight:700;color:${INK};margin:0;">${e(note.headline)}</h2>${priceRow}${paras}`);
 }
 
 // ---- deals -------------------------------------------------------------------
 
-function scoops(items: RadarItem[] | undefined, editorView = false): string {
+export function scoops(items: RadarItem[] | undefined, editorView = false): string {
   if (!items?.length) return "";
   return section("Below the Radar", "deals you won't read anywhere else", rows(items.map((r) => {
     const t = (r as RadarItem & { take?: string }).take;
@@ -179,26 +197,68 @@ function dealGroup(g: LedgerGroup, editorView = false): string {
       b.entries.forEach((x, i) => items.push(`${b.kind === "sector" && i === 0 ? `<div style="margin-bottom:5px;">${label(b.heading ?? "", 10, MUTED, "m")}</div>` : ""}${dealEntry(x, editorView)}`));
     }
   }
-  return `<div style="margin:14px 0 8px 0;font-size:13px;line-height:1.3;"><b class="k" style="color:${INK};">${e(g.label)}</b> <span class="m" style="color:${MUTED};">${g.count}</span></div>${rows(items)}`;
+  return `<div style="margin:14px 0 8px 0;font-size:13px;line-height:1.3;"><b class="k" style="color:${INK};">${e(g.label)}</b> <span class="m" style="color:${MUTED};">${g.count}${g.detail ? ` &middot; ${e(g.detail)}` : ""}</span></div>${rows(items)}`;
 }
 
+/** One picked deal: the line, the short facts under it, and the take's first sentence when it has one. */
+function topEntry(t: TopItem, n: number, editorView = false): string {
+  const num = `<span class="m" style="color:${MUTED};">${n}.</span> `;
+  const line = t.kind === "scoop"
+    // A scoop never links out: the page we found it on would say how we found it.
+    ? `${num}<b class="k" style="color:${INK};">${e(t.lead)}</b>`
+    : `${num}<b>${e(t.lead)}</b> ${link(t.url, t.target ?? "")}${t.desc ? `<span class="b" style="color:${BODY};">, ${e(t.desc)}</span>` : ""}`;
+  return `<div class="k" style="font-size:15px;line-height:1.4;color:${INK};">${line}</div>
+<div class="m" style="margin-top:2px;font-size:12px;line-height:1.5;color:${MUTED};">${t.data.map(e).join(DOT)}</div>${tight >= 2 ? "" : text(t.hook, 13, 2)}${draftNote(editorView, [t.deal?.source ?? (t.scoop ? `${t.scoop.confirmed ? "" : "UNCONFIRMED · "}${t.scoop.found_via} · ${t.scoop.source}` : null)])}`;
+}
+
+/** "Add-ons (17): Wind Point / Greens Master Lawn · HGGC / Alliger Financial, Tanglewood …" */
+function strip(name: string, items: StripItem[], max = 12): string {
+  if (!items.length) return "";
+  const count = items.reduce((s, i) => s + i.targets.length, 0);
+  const shown = items.slice(0, max);
+  const left = items.slice(max).reduce((s, i) => s + i.targets.length, 0);
+  const body = shown.map((i) => `${e(i.sponsor)} <span class="m" style="color:${MUTED};">/</span> ${e(i.targets.join(", "))}`).join(DOT);
+  return `<div class="b" style="margin-top:12px;font-size:13px;line-height:1.6;color:${BODY};"><b class="k" style="color:${INK};">${e(name)} (${count}):</b> ${body}${left ? `${DOT}and ${left} more` : ""}</div>`;
+}
+
+/**
+ * Deals for subscribers: the few worth reading, then every other deal as a name on a strip, then
+ * a link to the full ledger on the web, which keeps every deal with its terms and advisors.
+ */
 function deals(c: NewsletterContentV2, weekly: boolean, webUrl: string, editorView = false): string {
+  const k = compactDeals(c);
+  if (!k.total) return "";
+  const picked = k.top.map((t, i) => topEntry(t, i + 1, editorView));
+  const rest = k.addons.reduce((s, i) => s + i.targets.length, 0) + k.others.reduce((s, i) => s + i.targets.length, 0);
+  const more = rest || k.total > k.top.length
+    ? `<div class="k" style="margin-top:12px;font-size:14px;line-height:1.5;color:${INK};"><a href="${e(webUrl)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">All ${k.total} deals ${weekly ? "this week" : "today"}, with terms and advisors</a> &rarr;</div>`
+    : "";
+  const body = (picked.length ? rows(picked) : "") + strip("Add-ons", k.addons) + strip(k.addons.length ? "Also" : "More deals", k.others) + more;
+  const sub = `${k.total} ${weekly ? "this week" : "today"}${picked.length < k.total ? ` · ${picked.length} worth your time` : ""}`;
+  return section(weekly ? "The week's deals" : "Deals", sub, body);
+}
+
+export function fullLedger(c: NewsletterContentV2, weekly: boolean, webUrl: string, editorView = false): string {
   const all = c.deal_tracker ?? [];
   const held = tight >= 3 ? Math.max(0, all.length - LEDGER_CAP) : 0;
   const groups = dealGroups(held ? all.slice(0, LEDGER_CAP) : all, weekly);
   if (!groups.length) return "";
   const n = groups.reduce((s, g) => s + g.count, 0) + held;
   const more = held ? `<div class="k" style="margin-top:12px;font-size:14px;line-height:1.5;color:${INK};">${held} more in <a href="${e(webUrl)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">the full ledger online</a>.</div>` : "";
-  const body = groups.map((g) => dealGroup(g, editorView)).join("") + more;
+  // Weekdays: which platforms are stacking add-ons, as a short table under the day's deals.
+  const sb = c.scoreboard;
+  const watch = !weekly && sb && tight < 2 ? platformTable(sb) : "";
+  const foot = watch ? `<div style="margin-top:16px;">${watch.replace("margin:10px 0 2px 0", "margin:0 0 2px 0").replace("Add-ons by platform", `Add-ons by platform, last ${sb!.window_days} days`)}</div>` : "";
+  const body = groups.map((g) => dealGroup(g, editorView)).join("") + more + foot;
   // The first group's heading sits right under the section label.
   return section("Deals", `${n} ${weekly ? "this week" : "today"}`, body.replace("margin:14px 0 8px 0", "margin:0 0 8px 0"));
 }
 
 // ---- funds, people, the rest -------------------------------------------------
 
-function funds(list: FundRow[], editorView = false): string {
+function funds(list: FundRow[], editorView = false): Part | null {
   const ledger = fundLedger(list);
-  if (!ledger.length) return "";
+  if (!ledger.length) return null;
   const trs = ledger.map((f) => {
     const status = [f.status, f.over].filter(Boolean).join(" &middot; ");
     return `<tr>
@@ -206,12 +266,12 @@ function funds(list: FundRow[], editorView = false): string {
 <td class="l" valign="top" align="right" style="padding:8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:14px;line-height:1.4;white-space:nowrap;">${f.amount ? `<b class="k" style="color:${INK};">${e(f.amount)}</b>${f.against ? ` <span class="m" style="font-size:12px;color:${MUTED};">${e(f.against)}</span>` : ""}<br>` : ""}<span class="m" style="font-size:12px;color:${MUTED};">${status}</span></td>
 </tr>`;
   }).join("");
-  return section("Fund closes", "raised against target", `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${trs}</table>`);
+  return { name: "Fund closes", sub: "raised against target", body: `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${trs}</table>` };
 }
 
-function people(items: Article[]): string {
+function people(items: Article[]): Part | null {
   const groups = peopleByFirm(items);
-  if (!groups.length) return "";
+  if (!groups.length) return null;
   const cell = `border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13.5px;line-height:1.45;`;
   const trs = groups.map((g) => {
     const moves = g.moves.map((m) => link(m.url, m.text, false)).join("<br>");
@@ -219,44 +279,50 @@ function people(items: Article[]): string {
       ? `<tr><td class="l k" valign="top" width="38%" style="padding:7px 10px 7px 0;${cell}font-weight:700;color:${INK};">${e(g.firm)}</td><td class="l" valign="top" style="padding:7px 0;${cell}">${moves}</td></tr>`
       : `<tr><td class="l" colspan="2" style="padding:7px 0;${cell}">${moves}</td></tr>`;
   }).join("");
-  return section("People", undefined, `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${trs}</table>`);
+  return { name: "People", body: `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${trs}</table>` };
 }
 
-function stories(name: string, takeName: string, items: Article[], editorView = false): string {
-  if (!items?.length) return "";
-  return section(name, undefined, rows(items.map((a) =>
-    `<div style="font-size:14.5px;line-height:1.4;">${link(a.source_url, a.title)}</div>${text(a.summary)}${take(takeName, a.why_it_matters)}${draftNote(editorView, [a.source])}`)));
+function stories(name: string, takeName: string, items: Article[], editorView = false): Part | null {
+  if (!items?.length) return null;
+  return { name, body: rows(items.map((a) =>
+    `<div style="font-size:14.5px;line-height:1.4;">${link(a.source_url, a.title)}</div>${text(a.summary)}${take(takeName, a.why_it_matters)}${draftNote(editorView, [a.source])}`)) };
 }
 
-function scoreboard(sb: Scoreboard | null | undefined, weekly: boolean): string {
-  if (!sb) return "";
-  const table = (title: string, list: [string, string][]) =>
+const scoreTable = (title: string, list: [string, string][]) =>
     list.length
       ? `<div style="margin:10px 0 2px 0;">${label(title, 10, MUTED, "m")}</div><table width="100%" cellpadding="0" cellspacing="0" role="presentation">${list.map(([a, b]) => `<tr><td class="l k" style="padding:5px 8px 5px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;line-height:1.4;color:${INK};">${a}</td><td class="l k" align="right" style="padding:5px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:13px;font-weight:700;color:${INK};white-space:nowrap;">${b}</td></tr>`).join("")}</table>`
       : "";
-  const platforms = table("Add-ons by platform", (sb.platforms ?? []).map((p) => [`${e(p.platform)} <span class="m" style="color:${MUTED};">${e(p.sponsor)}</span>`, String(p.n)]));
-  // Weekdays carry the platform count only; the full tables run on Friday.
-  if (!weekly || tight >= 1) return platforms ? section("Platform watch", `last ${sb.window_days} days`, platforms.replace("margin:10px 0 2px 0", "margin:0 0 2px 0")) : "";
+
+/** Add-ons by platform: which platforms are stacking, over the scoreboard's window. */
+const platformTable = (sb: Scoreboard) =>
+  scoreTable("Add-ons by platform", (sb.platforms ?? []).map((p) => [`${e(p.platform)} <span class="m" style="color:${MUTED};">${e(p.sponsor)}</span>`, String(p.n)]));
+
+function scoreboard(sb: Scoreboard | null | undefined, weekly: boolean): string {
+  if (!sb) return "";
+  const platforms = platformTable(sb);
+  // Weekdays: the platform count runs at the foot of Deals (see deals()). The full tables run on Friday.
+  if (!weekly) return "";
+  if (tight >= 1) return platforms ? section("Platform watch", `last ${sb.window_days} days`, platforms.replace("margin:10px 0 2px 0", "margin:0 0 2px 0")) : "";
   const parts = [
-    table("Busiest sponsors", (sb.sponsors ?? []).map((s) => [e(s.sponsor), String(s.n)])),
-    table("Advisors by closings", (sb.banks ?? []).map((b) => [e(b.name), String(b.n)])),
+    scoreTable("Busiest sponsors", (sb.sponsors ?? []).map((s) => [e(s.sponsor), String(s.n)])),
+    scoreTable("Advisors by closings", (sb.banks ?? []).map((b) => [e(b.name), String(b.n)])),
     platforms,
-    table("Sector pace: week against 4-week average", (sb.sectors ?? []).filter((s) => s.this_week || s.weekly_avg).map((s) => [e(s.sector), `${s.this_week} <span class="m" style="font-weight:400;color:${MUTED};">/ ${s.weekly_avg}</span>`])),
+    scoreTable("Sector pace: week against 4-week average", (sb.sectors ?? []).filter((s) => s.this_week || s.weekly_avg).map((s) => [e(s.sector), `${s.this_week} <span class="m" style="font-weight:400;color:${MUTED};">/ ${s.weekly_avg}</span>`])),
   ].filter(Boolean);
   if (!parts.length) return "";
   return section("The Scoreboard", `last ${sb.window_days} days`, parts.join("").replace("margin:10px 0 2px 0", "margin:0 0 2px 0"));
 }
 
-function editorItems(name: string, sub: string | undefined, items: EditorItem[]): string {
-  if (!items?.length) return "";
-  return section(name, sub, rows(items.map((it) =>
-    `<div style="font-size:14.5px;line-height:1.4;">${link(it.url, it.headline)}</div>${text(it.body)}${text(it.attribution, 12, 3, MUTED, "m")}`)));
+function editorItems(name: string, sub: string | undefined, items: EditorItem[]): Part | null {
+  if (!items?.length) return null;
+  return { name, sub, body: rows(items.map((it) =>
+    `<div style="font-size:14.5px;line-height:1.4;">${link(it.url, it.headline)}</div>${text(it.body)}${text(it.attribution, 12, 3, MUTED, "m")}`)) };
 }
 
-function overheard(items: EditorItem[]): string {
-  if (!items?.length) return "";
-  return section("Overheard", undefined, rows(items.map((it) =>
-    `<div class="k" style="font-family:${SERIF};font-style:italic;font-size:15px;line-height:1.55;color:${INK};">&ldquo;${e(it.headline.trim().replace(/^["“”']+|["“”']+$/g, ""))}&rdquo;</div>${text(it.body)}${text(it.attribution, 12, 3, MUTED, "m")}`)));
+function overheard(items: EditorItem[]): Part | null {
+  if (!items?.length) return null;
+  return { name: "Overheard", body: rows(items.map((it) =>
+    `<div class="k" style="font-family:${SERIF};font-style:italic;font-size:15px;line-height:1.55;color:${INK};">&ldquo;${e(it.headline.trim().replace(/^["“”']+|["“”']+$/g, ""))}&rdquo;</div>${text(it.body)}${text(it.attribution, 12, 3, MUTED, "m")}`)) };
 }
 
 function theRead(c: NewsletterContentV2): string {
@@ -365,19 +431,21 @@ function build(c: NewsletterContentV2, o: IssueEmailOptions): string {
     rundownBlock(c),
     lede(c, greeting),
     partnerUnits(c, o, "presenting"),
-    scoops(c.below_radar, o.editorView),
+    // Scoops run inside Deals, ranked with the rest. The full ledger lives on the web issue page.
     deals(c, weekly, o.webUrl, o.editorView),
     partnerUnits(c, o, "mid"),
-    editorItems("On the Market", "processes we're hearing about", c.on_the_market),
-    funds(c.fund_tracker, o.editorView),
-    people(c.people_moves),
+    // Fewer headings: the small sections share one. A part alone keeps its own name.
+    grouped("Funds and people", [funds(c.fund_tracker, o.editorView), people(c.people_moves)]),
     scoreboard(c.scoreboard, weekly),
-    stories("Headlines", "Why it matters", c.top_headlines, o.editorView),
-    stories("Macro & Credit", "For the LMM", c.market_pulse),
-    overheard(c.overheard),
+    grouped("Elsewhere", [
+      editorItems("On the Market", "processes we're hearing about", c.on_the_market),
+      stories("Headlines", "Why it matters", c.top_headlines, o.editorView),
+      stories("Macro & Credit", "For the LMM", c.market_pulse),
+      overheard(c.overheard),
+      editorItems("Jobs", "open seats in the LMM", c.jobs),
+    ]),
     weekendReads(c),
     theRead(c),
-    editorItems("Jobs", "open seats in the LMM", c.jobs),
     pollBlock(c, o),
     classifieds(c, o),
     closingBlock(c, o),

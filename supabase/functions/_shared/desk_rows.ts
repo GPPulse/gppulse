@@ -6,7 +6,7 @@
 // was dropped as "already in the tracker". These rows now join the day's deals, once, until an
 // issue has carried them.
 import type { DealRow } from "./content.ts";
-import { coKey, sameCompany } from "./tracker.ts";
+import { coKey, sameCompany, sponsorKey } from "./tracker.ts";
 
 export interface TrackerDeal extends DealRow {
   id: string;
@@ -25,22 +25,51 @@ export const DESK_ROW_MAX = 40;
 
 const TYPES = new Set(["platform", "add-on", "exit", "recap", "growth", "carve-out", "secondary", "other"]);
 
-/** Every company a sent issue named in its tracker, as keys, plus the radar's text to search in. */
-export function printedIn(contents: unknown[]): { targets: Set<string>; radar: string } {
+export interface Printed { targets: Set<string>; radar: string; deals?: { sponsor: string; target: string }[] }
+
+// Words that tell two names apart. "American Tool & Mold's Clearwater plant" in Tuesday's issue and
+// "American Tool & Mold Clearwater tooling facility" in the tracker are one deal; so are "Excel
+// Industries" and "Excel Industries (Hustler Turf Equipment)". Issue No. 30 was filled by hand with
+// names that differ from the tracker's, and an exact-key match would have run those deals twice.
+const FILLER = new Set(["the", "and", "inc", "llc", "corp", "holdings", "group", "company", "partners", "operations", "business", "division", "assets", "facility", "plant"]);
+const nameWords = (t: string) => t.toLowerCase().replace(/'s\b/g, "").replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !FILLER.has(w));
+/** Has a sent issue already carried this deal, under this name or another? */
+export function alreadyPrinted(printed: Printed, sponsor: string, target: string): boolean {
+  const key = coKey(target);
+  if (!key) return false;
+  if (printed.targets.has(key)) return true;
+  const words = new Set(nameWords(target));
+  const who = sponsorKey(sponsor);
+  for (const p of printed.deals ?? []) {
+    if (sameCompany(p.target, target)) return true;
+    if (!who || sponsorKey(p.sponsor) !== who) continue;
+    const theirs = nameWords(p.target);
+    const shared = theirs.filter((w) => words.has(w)).length;
+    if (shared >= 2 && shared / Math.max(1, Math.min(words.size, theirs.length)) >= 0.5) return true;
+  }
+  return false;
+}
+
+/** Every company a sent issue named in its tracker, as keys and as sponsor/target pairs, plus the radar's text to search in. */
+export function printedIn(contents: unknown[]): Printed {
   const targets = new Set<string>();
+  const deals: { sponsor: string; target: string }[] = [];
   const radar: string[] = [];
   for (const c of contents) {
     const o = (c ?? {}) as { deal_tracker?: unknown; below_radar?: unknown };
     for (const d of Array.isArray(o.deal_tracker) ? o.deal_tracker : []) {
       const t = (d as { target?: unknown })?.target;
-      if (typeof t === "string" && t.trim()) targets.add(coKey(t));
+      if (typeof t !== "string" || !t.trim()) continue;
+      targets.add(coKey(t));
+      const sp = (d as { sponsor?: unknown })?.sponsor;
+      deals.push({ sponsor: typeof sp === "string" ? sp : "", target: t });
     }
     for (const r of Array.isArray(o.below_radar) ? o.below_radar : []) {
       const x = r as { headline?: unknown; body?: unknown };
       radar.push(`${typeof x?.headline === "string" ? x.headline : ""} ${typeof x?.body === "string" ? x.body : ""}`);
     }
   }
-  return { targets, radar: radar.join("\n").toLowerCase() };
+  return { targets, deals, radar: radar.join("\n").toLowerCase() };
 }
 
 /**
@@ -49,7 +78,7 @@ export function printedIn(contents: unknown[]): { targets: Set<string>; radar: s
  */
 export function pickDeskDeals(
   rows: TrackerDeal[],
-  printed: { targets: Set<string>; radar: string },
+  printed: Printed,
   today: Pick<DealRow, "target">[],
   now: Date = new Date(),
   max: number = DESK_ROW_MAX,
@@ -65,7 +94,7 @@ export function pickDeskDeals(
     if (!r.announced_on || r.announced_on < announcedFloor) continue;
     if (r.created_at && new Date(r.created_at).getTime() < createdFloor) continue;
     const key = coKey(target);
-    if (!key || printed.targets.has(key)) continue;
+    if (!key || alreadyPrinted(printed, sponsor, target)) continue;
     // A radar item names its company in a sentence; a short key could match by accident, so ask for five letters.
     if (key.length >= 5 && printed.radar.includes(target.toLowerCase())) continue;
     if (taken.some((t) => sameCompany(t, target))) continue;
