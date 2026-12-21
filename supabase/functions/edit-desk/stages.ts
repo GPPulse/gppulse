@@ -139,20 +139,21 @@ export async function stageWrite(_supabase: SupabaseClient, issue: Issue, desk: 
   if (!ai.configured()) { notes.push("No model configured; the first draft stands."); return {}; }
   const weekly = c.edition === "weekly";
   const context = weekly ? weekContext(c) : "";
-  const [lo, hi] = weekly ? [180, 320] : [150, 250];
+  // Short on purpose: readers take the Lede on a phone before 7am.
+  const [lo, hi] = weekly ? [90, 150] : [45, 80];
 
   const system = `${HOUSE_STYLE}
 
 You are the lead writer on The GP Pulse. The desk's researcher has reported out today's best deals. Each packet below holds the announcement in full, sourced reporting, and the sponsor's earlier deals. Your job is the story at the top of the issue and a take on each reported deal.
 
 THE STORY
-- One story, ${lo} to ${hi} words, in 2 to 4 paragraphs of different lengths. It is about ONE deal: the one whose packet gives you the most to say. It must be a deal whose packet holds THE ANNOUNCEMENT or REPORTING; a packet with only the sponsor's earlier deals can carry a take, never the story.
-- Say where the target is based, city and state, in the first paragraph, when its packet states it. Pick it and tell it the way a beat reporter would: who bought what and from whom, then what the announcement left out, then what it means for someone doing deals this size.${weekly ? "\n- This is the Friday issue. You may spend one paragraph, and no more than three figures, on how the week went, using THE WEEK below. The story is still about a deal." : ""}
+- One story, ${lo} to ${hi} words, in ${weekly ? "1 or 2 paragraphs" : "one paragraph (a second only if it is a single sentence)"}. The first sentence says who bought what from whom and, when the packet has it, the price or multiple. It is about ONE deal: the one whose packet gives you the most to say. It must be a deal whose packet holds THE ANNOUNCEMENT or REPORTING; a packet with only the sponsor's earlier deals can carry a take, never the story.
+- Say where the target is based, city and state, when its packet states it. Tell it the way a beat reporter would, briefly: who bought what and from whom, the one thing the announcement left out, and what it means for someone doing deals this size.${weekly ? "\n- This is the Friday issue. You may spend one paragraph, and no more than three figures, on how the week went, using THE WEEK below. The story is still about a deal." : ""}
 - Open on the deal, with the company doing something. Not on a count, a sector, the week, or the market.
 - Every paragraph carries at least one fact from the packet that is not in ALREADY PRINTED. Founding year, who is selling and why, what else the buyer owns in the trade, who else is rolling it up, how the fund's size or age bears on the deal.
 - At most ${5} figures in any paragraph. Never a list of sectors with their counts.
 - End on a view, tagged ("Our read:", "High conviction:", "Low conviction:", "Watch:"), that follows from the reporting. If the reporting does not support a view, end on the last fact.
-- The headline: 5 to 9 words, a claim about this deal, with a verb.
+- The headline: 5 to 9 words, a claim about this deal, with a verb. When the packet has the price, the headline carries it.
 
 THE TAKES
 - One per reported deal, other than the story's deal. A take is one to three sentences that tell the reader something the item does not already say, drawn from that deal's packet.
@@ -217,7 +218,7 @@ OUTPUT: JSON only.
       notes.push(`UNVERIFIED LEDE: the story was written on ${w.lead_key}, which was not read at the source; it does not run.`);
       w = { ...w, paragraphs: [] };
     }
-    if (!w || !material.has(w.lead_key) || !w.paragraphs.length || ungrounded(w.headline, everything).length || words(w.paragraphs.join(" ")) < 100) {
+    if (!w || !material.has(w.lead_key) || !w.paragraphs.length || ungrounded(w.headline, everything).length || words(w.paragraphs.join(" ")) < lo * 0.6) {
       notes.push("The story could not be grounded in the reporting; the first draft's Lede stands.");
       w = w ? { ...w, paragraphs: [] } : null;
     }
@@ -327,7 +328,7 @@ OUTPUT: JSON only, one entry per item you change. Leave out items you keep as th
         if (!it) continue;
         if (e.action === "cut") {
           // The story keeps at least one paragraph of substance whatever the editor says.
-          if (it.kind === "story" && words(story.filter((_p, i) => `s${i}` !== it.id).join(" ")) < 80) { notes.push(`Editor wanted ${it.id} cut; kept, the story would be too thin.`); continue; }
+          if (it.kind === "story" && words(story.filter((_p, i) => `s${i}` !== it.id).join(" ")) < 35) { notes.push(`Editor wanted ${it.id} cut; kept, the story would be too thin.`); continue; }
           set(it.id, null); cuts++; notes.push(`Cut ${it.id}: "${it.text.slice(0, 110)}"`);
         } else if (e.action === "tighten" && e.text) {
           const t = tidy(e.text);

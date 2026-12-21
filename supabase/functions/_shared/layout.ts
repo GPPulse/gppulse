@@ -4,7 +4,7 @@
 // and the fund ledger as plain data. Every line is built from fields already in the issue;
 // when a field is missing the line is shorter, never padded.
 
-import { Article, DEAL_TYPE_LABEL, DealRow, FUND_STATUS_LABEL, FundRow, MarketQuote, NewsletterContentV2 } from "./content.ts";
+import { Article, DEAL_TYPE_LABEL, DealRow, FUND_STATUS_LABEL, FundRow, MarketQuote, NewsletterContentV2, RadarItem } from "./content.ts";
 
 const clean = (s: string | null | undefined): string => (s ?? "").replace(/\s+/g, " ").trim();
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -117,7 +117,7 @@ export function dealData(d: DealRow, opts: { sector?: boolean } = {}): string[] 
     seller && seller !== "unknown" ? SELLER[seller] ?? `${seller[0].toUpperCase()}${seller.slice(1)} seller` : "",
     d.enterprise_value_millions ? `EV ${money(d.enterprise_value_millions)}` : "",
     d.ebitda_millions ? `EBITDA ${money(d.ebitda_millions)}` : "",
-    d.ev_ebitda_multiple ? `${Number(d.ev_ebitda_multiple).toFixed(1)}x EV/EBITDA` : "",
+    ((m) => (m ? `${m.x.toFixed(1)}x EV/EBITDA${m.implied ? " implied" : ""}` : ""))(multipleOf(d)),
     clean(d.advisors) ? `Advisors: ${clean(d.advisors)}` : "",
     clean(d.lender) ? `Lender: ${clean(d.lender)}` : "",
     first ? `First here ${first}` : "",
@@ -133,7 +133,7 @@ function verbFor(d: DealRow): string {
       // Some exits are stored under the buying sponsor. Say "exits" only when the sponsor is the one leaving.
       const s = clean(d.summary).toLowerCase();
       const sponsor = clean(d.sponsor).toLowerCase();
-      return sponsor && s.startsWith(sponsor) && /^\s+(has\s+)?(acquired|acquires|bought|buys|purchased)\b/.test(s.slice(sponsor.length)) ? "buys" : "exits";
+      return sponsor && s.startsWith(sponsor) && /^\s+(has\s+)?(acquired|acquires|bought|buys|purchased|(has\s+)?agreed to (buy|acquire|purchase)|signed an agreement to (buy|acquire)|announced (an )?agreement to (buy|acquire))\b/.test(s.slice(sponsor.length)) ? "buys" : "exits";
     }
     default: return "buys";
   }
@@ -258,6 +258,142 @@ export function dealGroups(deals: DealRow[] | null | undefined, weekly = false):
     { key: "exits", label: "Exits", count: exits.length, blocks: plain(exits), detail: "" },
   ];
   return groups.filter((g) => g.count > 0);
+}
+
+// ---- the short deals section ---------------------------------------------------
+//
+// Subscribers get the day's few deals worth reading, one or two short lines each, and every
+// other deal as a name on one strip. The full ledger (dealGroups) stays on the web issue page.
+
+/** EV/EBITDA: the disclosed multiple, or EV over EBITDA when both are disclosed. */
+export function multipleOf(d: Pick<DealRow, "ev_ebitda_multiple" | "enterprise_value_millions" | "ebitda_millions">): { x: number; implied: boolean } | null {
+  if (d.ev_ebitda_multiple) return { x: Number(d.ev_ebitda_multiple), implied: false };
+  const ev = Number(d.enterprise_value_millions), e = Number(d.ebitda_millions);
+  return ev > 0 && e > 0 ? { x: ev / e, implied: true } : null;
+}
+
+/** "EV $264M · 11.8x EBITDA": the price line, empty when nothing was disclosed. */
+export function priceLine(d: DealRow): string[] {
+  const m = multipleOf(d);
+  return [
+    d.enterprise_value_millions ? money(d.enterprise_value_millions) : "",
+    m ? `${m.x.toFixed(1)}x EBITDA${m.implied ? " implied" : ""}` : "",
+    !m && d.ebitda_millions ? `EBITDA ${money(d.ebitda_millions)}` : "",
+  ].filter(Boolean);
+}
+
+/** The take cut to its first sentence, when that sentence is short enough to read at a glance. */
+export function hook(t: string | null | undefined): string | null {
+  const s = clean(t);
+  if (!s) return null;
+  const first = s.match(/^.+?[.!?](?=\s+[A-Z"']|\s*$)/)?.[0] ?? s;
+  return first.split(" ").length <= 22 ? endStop(first) : null;
+}
+
+export interface TopItem {
+  /** A tracked deal, or a deal only this letter has (below the radar). */
+  kind: "deal" | "scoop";
+  score: number;
+  /** "Chorus Aviation buys", without the target. Scoops carry their whole headline here. */
+  lead: string;
+  target: string | null;
+  desc: string | null;
+  url: string | null;
+  /** Short facts under the line: type, state, price, multiple, Only here. */
+  data: string[];
+  hook: string | null;
+  deal?: DealRow;
+  scoop?: RadarItem;
+}
+
+export interface StripItem { sponsor: string; targets: string[] }
+
+export interface CompactDeals {
+  top: TopItem[];
+  /** Add-ons that did not make the top list, one item per sponsor. */
+  addons: StripItem[];
+  /** Everything else that did not make it. */
+  others: StripItem[];
+  /** Deals in the issue, scoops included. */
+  total: number;
+  /** True when the lead deal is told in the Lede and so left out of the list. */
+  leadInLede: boolean;
+}
+
+export const TOP_DAILY = 5;
+export const TOP_WEEKLY = 8;
+
+/**
+ * What makes a deal worth a line of its own, in order: a price, a sponsor exit, a new platform
+ * (or carve-out, growth, recap), a deal no one else carried. Add-ons rank on price or exclusivity
+ * alone. Ties keep the issue's own order.
+ */
+export function dealScore(d: DealRow): number {
+  let s = 0;
+  if (d.enterprise_value_millions || d.ev_ebitda_multiple) s += 4;
+  if (d.deal_type === "exit") s += 3;
+  else if (d.deal_type !== "add-on" && d.deal_type !== "other") s += 2;
+  if (d.below_radar || d.first_seen) s += 1;
+  if (clean(d.editor_take)) s += 1;
+  return s;
+}
+
+const SCOOP_SCORE = 3;
+const short = (t: string) => clean(t.replace(/\s*\(.*?\)/g, ""));
+
+function stripOf(list: DealRow[]): StripItem[] {
+  const by = new Map<string, StripItem>();
+  for (const d of list) {
+    // Readers follow sponsors, not the names of their platforms.
+    const name = clean(d.sponsor);
+    const k = name.toLowerCase();
+    const item = by.get(k) ?? { sponsor: name, targets: [] };
+    item.targets.push(short(d.target));
+    by.set(k, item);
+  }
+  return [...by.values()].sort((a, b) => b.targets.length - a.targets.length);
+}
+
+export function compactDeals(c: Pick<NewsletterContentV2, "deal_tracker" | "below_radar" | "edition" | "editors_note">, cap?: number): CompactDeals {
+  const deals = (c.deal_tracker ?? []).filter((d) => d && clean(d.sponsor) && clean(d.target));
+  const scoops = (c.below_radar ?? []).filter((r) => r && clean(r.headline));
+  const n = cap ?? (c.edition === "weekly" ? TOP_WEEKLY : TOP_DAILY);
+  const leadInLede = Boolean(c.editors_note?.paragraphs?.length) && deals.some((d) => d.featured);
+  const pool = deals.filter((d) => !(leadInLede && d.featured));
+
+  type Ranked = TopItem & { order: number };
+  const candidates: Ranked[] = [
+    ...pool.map((d, i): Ranked => {
+      const e = entry(d);
+      const who = e.via ? `${e.via} (${e.buyer})` : e.buyer;
+      return {
+        order: i, kind: "deal", score: dealScore(d), deal: d,
+        lead: `${who} ${e.verb}`, target: e.target, desc: e.desc, url: d.source_url ?? null,
+        data: [e.type, clean(d.hq_state), ...priceLine(d), d.below_radar ? "Only here" : d.first_seen ? `First here ${shortDay(d.first_seen)}` : ""].filter(Boolean),
+        hook: hook(d.editor_take),
+      };
+    }),
+    // Scoops come before deals that score the same: they are the reporting no one else has.
+    ...scoops.map((r, j): Ranked => ({
+      order: -1 - j, kind: "scoop", score: SCOOP_SCORE, scoop: r,
+      lead: short(r.headline).replace(/\.$/, ""), target: null, desc: null, url: null,
+      // The body's first line only when the headline is short enough to need it.
+      data: ["Only here"], hook: hook((r as RadarItem & { take?: string }).take) ?? (short(r.headline).split(" ").length <= 12 ? hook(r.body) : null),
+    })),
+  ];
+  const top: TopItem[] = [...candidates]
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .slice(0, n)
+    .map(({ order: _o, ...t }) => t);
+  const chosen = new Set(top.map((t) => t.deal).filter(Boolean));
+  const rest = pool.filter((d) => !chosen.has(d));
+  return {
+    top,
+    addons: stripOf(rest.filter((d) => d.deal_type === "add-on")),
+    others: stripOf(rest.filter((d) => d.deal_type !== "add-on")),
+    total: deals.length + scoops.length,
+    leadInLede,
+  };
 }
 
 /** "Peak Rock Capital buys Action Industries, distributor of garage door components." */
