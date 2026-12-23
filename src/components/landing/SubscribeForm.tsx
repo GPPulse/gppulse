@@ -139,6 +139,11 @@ export const SubscribeForm = ({ source = "web", compact }: Props) => {
         </Button>
       </form>
       {!compact && <p className="text-xs text-muted-foreground text-center">Free. Weekday mornings. One click to leave.</p>}
+      {!compact && (
+        <p className="text-xs text-muted-foreground text-center">
+          Or send a blank email to <a href={`mailto:${SITE.subscribeEmail}?subject=Subscribe`} className="underline hover:text-foreground">{SITE.subscribeEmail}</a>.
+        </p>
+      )}
     </div>
   );
 };

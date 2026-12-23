@@ -5,6 +5,8 @@ export const SITE = {
   tagline: "The lower middle market, every weekday morning.",
   description:
     "A daily briefing for private equity investors in the $2–25M EBITDA market: the deals that printed and what they cleared at, sub-$1B funds in market, people moves, and the credit moves that change your leverage math. Written by a practitioner, not a content farm.",
+  // Mail sent here subscribes the sender, for readers whose firm blocks the site.
+  subscribeEmail: "subscribe@in.thegppulse.com",
   sendTime: "6:00am ET, Monday–Friday",
   // The letter is unsigned. Nothing on the site or in an email names who edits it.
   editor: {

@@ -113,6 +113,8 @@ serve(async (req: Request): Promise<Response> => {
         if (existing.status === "active") return json({ message: "Subscriber already exists", subscriber: { referral_code: existing.referral_code } }, 200);
         const { data, error } = await supabase.from("subscribers").update({ status: "active", unsubscribed_at: null, first_name: first_name ?? undefined, company: company ?? undefined, role: role ?? undefined }).eq("id", existing.id).select("id, email, first_name, referral_code, unsubscribe_token").single();
         if (error) throw error;
+        // Someone who signs up by email sees no page, so the welcome is their only confirmation.
+        if (source === "email") sendWelcome(data, supabase);
         return json({ message: "Subscriber reactivated", subscriber: { referral_code: data.referral_code, prefs_token: data.unsubscribe_token } });
       }
 

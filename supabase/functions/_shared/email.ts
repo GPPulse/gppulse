@@ -10,6 +10,7 @@
 // is a margin; colors are inline for Gmail, and the classes (k, b, m, l, s, pg, card) exist
 // only so the dark-mode block at the bottom of the <style> can repaint them in Apple Mail.
 
+import { SUBSCRIBE_ADDRESS, SUBSCRIBE_MAILTO } from "./subscribe-address.ts";
 import {
   Article,
   EditorItem,
@@ -400,7 +401,7 @@ function closingBlock(c: NewsletterContentV2, o: IssueEmailOptions): string {
   const personal = /[?&]ref=[^&\s]+/.test(o.referralUrl);
   const a = (href: string, t: string) => `<a href="${e(href)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">${e(t)}</a>`;
   const next = o.referralCount < 3 ? 3 : o.referralCount < 10 ? 10 : o.referralCount < 25 ? 25 : null;
-  const forward = `<div class="k" style="font-size:14px;line-height:1.55;color:${INK};"><b>Forward this to a colleague.</b> They can subscribe free at ${a(`${site}/#subscribe`, shown)}.${personal ? ` Or share your own link, ${a(o.referralUrl, o.referralUrl.replace(/^https?:\/\//, ""))}: 3 referrals unlocks the deal database, 10 the quarterly multiples report. ${next ? `You have ${o.referralCount} of ${next}.` : `You have ${o.referralCount}.`}` : ""}</div>`;
+  const forward = `<div class="k" style="font-size:14px;line-height:1.55;color:${INK};"><b>Forward this to a colleague.</b> They can subscribe free at ${a(`${site}/#subscribe`, shown)}, or by sending a blank email to ${a(SUBSCRIBE_MAILTO, SUBSCRIBE_ADDRESS)}.${personal ? ` Or share your own link, ${a(o.referralUrl, o.referralUrl.replace(/^https?:\/\//, ""))}: 3 referrals unlocks the deal database, 10 the quarterly multiples report. ${next ? `You have ${o.referralCount} of ${next}.` : `You have ${o.referralCount}.`}` : ""}</div>`;
   const tips = (c.weekend_reads ?? []).length ? "" : `<div class="k" style="margin-top:10px;font-size:14px;line-height:1.55;color:${INK};"><b>Closed a deal?</b> Sponsors, bankers and lenders: send us your closing and it runs in the ledger. No release needed. Reply to this email${o.tipEmail ? `, write to ${a(`mailto:${o.tipEmail}`, o.tipEmail)}` : ""} or use ${a(`${site}/tip?kind=closing`, `${shown}/tip`)}.</div>`;
   const line = c.closing_line ? `<div class="k" style="font-family:${SERIF};font-size:15px;line-height:1.6;color:${INK};margin-bottom:14px;">${e(c.closing_line)}</div>` : "";
   return `
