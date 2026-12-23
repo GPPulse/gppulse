@@ -20,6 +20,8 @@ import { cleanSubject, findForwarded } from "./forwarded.ts";
 import { cleanUrl, extractReads, pageFacts, publisherFromHost, resolve } from "../_shared/reading.ts";
 import { CONFIG } from "../_shared/config.ts";
 import { deskAction } from "./desk.ts";
+import { firstNameOf, subscribeAction } from "./subscribe.ts";
+import { SUBSCRIBE_ADDRESS } from "../_shared/subscribe-address.ts";
 import { adminAddress, editorInbox } from "../_shared/inbox.ts";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
@@ -108,6 +110,45 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // Weekend Reading intake. Only links are kept: resolved to the page they land on, with that
   // page's own title and publisher. Nothing from the digest's text is stored.
   const toList: string[] = [email.to, email.headers?.to, event.data?.to].flat().filter(Boolean).map((t: unknown) => String(t).toLowerCase());
+  // Passes a message on to the editor, with replies going straight back to whoever wrote it.
+  const passOn = async (inbox: string, label: string) => {
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      // Resend retries a webhook it did not get an answer to; the key keeps a retry from mailing twice.
+      headers: { authorization: `Bearer ${env("RESEND_API_KEY").trim()}`, "content-type": "application/json", "idempotency-key": `desk-${messageId}`.slice(0, 250) },
+      body: JSON.stringify({
+        from: CONFIG.from, to: [inbox], reply_to: envelope,
+        subject: `${label}: ${subject}`.slice(0, 200),
+        text: `From: ${display ? `${display} ` : ""}<${envelope}>\nReply to this email to answer them directly.\n\n${fullText.slice(0, 20000)}`,
+        tags: [{ name: "kind", value: "desk" }],
+      }),
+    });
+    return r.ok ? null : new Response(`desk forward failed: ${r.status}`, { status: 502 }); // Resend retries
+  };
+  const unsubscribeSender = () => db(`subscribers?email=eq.${encodeURIComponent(envelope)}&status=eq.active`, { method: "PATCH", body: JSON.stringify({ status: "unsubscribed", unsubscribed_at: new Date().toISOString() }) });
+
+  // Subscribe by email. The signup goes through manage-subscribers, the same path as the site's
+  // form, so the welcome email, tokens and duplicate check are identical.
+  if (toList.some((t) => t.includes(SUBSCRIBE_ADDRESS))) {
+    const action = subscribeAction({ from: envelope, subject, text: fullText, headers: email.headers ?? {} });
+    if (action === "unsubscribe") await unsubscribeSender();
+    if (action === "subscribe") {
+      const key = env("SUPABASE_SERVICE_ROLE_KEY");
+      const r = await fetch(`${env("SUPABASE_URL")}/functions/v1/manage-subscribers`, {
+        method: "POST",
+        headers: { apikey: key, authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({ action: "add", email: envelope, first_name: firstNameOf(display) ?? undefined, source: "email" }),
+      });
+      if (!r.ok) return new Response(`signup failed: ${r.status}`, { status: 502 }); // Resend retries
+    }
+    if (action === "review") {
+      const inbox = await editorInbox();
+      const failed = /@in\.thegppulse\.com$/i.test(inbox) ? null : await passOn(inbox, "Signup to check");
+      if (failed) return failed;
+    }
+    return new Response(JSON.stringify({ ok: true, subscribe: action }), { headers: { "content-type": "application/json" } });
+  }
+
   // The desk address (the letter's reply-to): a reader's reply or tip is passed on to the editor,
   // an unsubscribe request sent by mail is honored, and auto-replies are dropped. None of it
   // goes to the classifier.
@@ -116,20 +157,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const action = deskAction({ from: envelope, subject, headers: email.headers ?? {} });
     const inbox = await editorInbox();
     if (action === "unsubscribe") {
-      await db(`subscribers?email=eq.${encodeURIComponent(envelope)}&status=eq.active`, { method: "PATCH", body: JSON.stringify({ status: "unsubscribed", unsubscribed_at: new Date().toISOString() }) });
+      await unsubscribeSender();
     } else if (action === "forward" && !/@in\.thegppulse\.com$/i.test(inbox)) {
-      const r = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        // Resend retries a webhook it did not get an answer to; the key keeps a retry from mailing twice.
-        headers: { authorization: `Bearer ${env("RESEND_API_KEY").trim()}`, "content-type": "application/json", "idempotency-key": `desk-${messageId}`.slice(0, 250) },
-        body: JSON.stringify({
-          from: CONFIG.from, to: [inbox], reply_to: envelope,
-          subject: `Reader: ${subject}`.slice(0, 200),
-          text: `From: ${display ? `${display} ` : ""}<${envelope}>\nReply to this email to answer them directly.\n\n${fullText.slice(0, 20000)}`,
-          tags: [{ name: "kind", value: "desk" }],
-        }),
-      });
-      if (!r.ok) return new Response(`desk forward failed: ${r.status}`, { status: 502 }); // Resend retries
+      const failed = await passOn(inbox, "Reader");
+      if (failed) return failed;
     }
     return new Response(JSON.stringify({ ok: true, desk: action }), { headers: { "content-type": "application/json" } });
   }

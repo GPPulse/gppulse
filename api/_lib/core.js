@@ -11,6 +11,7 @@ import builtShell from "./shell.generated.js";
 export const SITE = {
   url: "https://thegppulse.com",
   name: "The GP Pulse",
+  subscribeEmail: "subscribe@in.thegppulse.com",
   tagline: "The lower middle market, every weekday morning.",
   description:
     "A free weekday briefing for lower middle market private equity: the deals that never got a press release, announced deals with only the figures that were disclosed, sub-$1B funds in market, promotions and people moves. Written by a GP.",
@@ -115,13 +116,13 @@ export const _resetProof = () => { proofCache = null; };
  */
 export function signupBox({ source = "page", proof = null, heading = "Get tomorrow's issue.", id = "" } = {}) {
   const line = proofLine(proof);
-  return `<div class="sub"${id ? ` id="${id}"` : ""}><strong class="h">${esc(heading)}</strong><span>The GP Pulse is a free weekday email on lower middle market private equity.${line ? ` ${esc(line)}` : ""}</span><form data-sub="${esc(source)}" action="/#subscribe" method="get"><input type="email" name="email" required placeholder="you@yourfirm.com" autocomplete="email" aria-label="Email address"><button type="submit">Subscribe free</button></form><span class="m">Free. Weekday mornings at 6:00am ET. One click to leave. <a href="/sample">See a sample issue</a>.</span></div>`;
+  return `<div class="sub"${id ? ` id="${id}"` : ""}><strong class="h">${esc(heading)}</strong><span>The GP Pulse is a free weekday email on lower middle market private equity.${line ? ` ${esc(line)}` : ""}</span><form data-sub="${esc(source)}" action="/#subscribe" method="get"><input type="email" name="email" required placeholder="you@yourfirm.com" autocomplete="email" aria-label="Email address"><button type="submit">Subscribe free</button></form><span class="m">Free. Weekday mornings at 6:00am ET. One click to leave. <a href="/sample">See a sample issue</a>.</span><span class="m">Or send a blank email to <a href="mailto:${SITE.subscribeEmail}?subject=Subscribe">${SITE.subscribeEmail}</a>.</span></div>`;
 }
 
 /** "Forward this": a mail link that carries the page's address, and the address itself to copy. */
 export function forwardBlock(path, title) {
   const url = `${SITE.url}${path}`;
-  const mail = `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(`Thought you would want to see this, from The GP Pulse:\n\n${url}\n\nIt is a free weekday email on lower middle market private equity. Subscribe: ${SITE.url}/?utm_source=forward`)}`;
+  const mail = `mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(`Thought you would want to see this, from The GP Pulse:\n\n${url}\n\nIt is a free weekday email on lower middle market private equity. Subscribe: ${SITE.url}/?utm_source=forward\nSite blocked at work? Send a blank email to ${SITE.subscribeEmail} instead.`)}`;
   return `<div class="fw"><strong>Forward this.</strong> Know someone who works on deals this size? <a href="${esc(mail)}">Email them this page</a>, or copy the link: <code>${esc(url)}</code></div>`;
 }
 
