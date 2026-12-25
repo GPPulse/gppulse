@@ -19,7 +19,7 @@ import { buildWindow, chicago, FRESH_HOURS, holdReason } from "../_shared/build.
 //     small queues; for a full nightly build prefer the step mode.
 //
 // Steps: discover-sources · scrape-rss · scrape-form-d · match-form-d · scrape-pe-sources · scrape-industry-news · scrape-people-moves ·
-//        process-content · generate-newsletter · desk-report · desk-write · desk-edit · desk-headline ·
+//        process-content · generate-newsletter · desk-report · desk-write · desk-stories · desk-edit · desk-headline ·
 //        generate-gp-index · send-newsletter · send-deal-alerts ·
 //        social-generate · social-post
 //        build-status (read-only; never logged): tells a scheduled GitHub build whether to hold back
@@ -114,8 +114,8 @@ serve(async (req: Request): Promise<Response> => {
       case "social-generate": return finish(await call(supabaseUrl, serviceKey, "social-x", { action: "generate" }));
       case "social-post": return finish(await call(supabaseUrl, serviceKey, "social-x", { action: "post", dry: Boolean(body.dry) }));
       case "generate-newsletter": return finish(await call(supabaseUrl, serviceKey, "generate-newsletter", { force: Boolean(body.force) }));
-      // The writers' desk works on the draft generate-newsletter just built: four short stages, each its own call.
-      case "desk-report": case "desk-write": case "desk-edit": case "desk-headline":
+      // The writers' desk works on the draft generate-newsletter just built: five short stages, each its own call.
+      case "desk-report": case "desk-write": case "desk-stories": case "desk-edit": case "desk-headline":
       {
         // A desk stage that fails is logged as skipped, never as an error: the draft stands as it
         // was, and a build with a draft is a good build whatever the desk managed.
@@ -226,7 +226,7 @@ serve(async (req: Request): Promise<Response> => {
   try {
     const seq: string[] = [];
     if (["full", "scrape", "full-send"].includes(mode)) seq.push("scrape-rss", "scrape-form-d", "scrape-pe-sources", "scrape-industry-news", "scrape-people-moves", "process-content");
-    if (["full", "full-send"].includes(mode)) seq.push("generate-newsletter", "desk-report", "desk-write", "desk-edit", "desk-headline", "generate-gp-index");
+    if (["full", "full-send"].includes(mode)) seq.push("generate-newsletter", "desk-report", "desk-write", "desk-stories", "desk-edit", "desk-headline", "generate-gp-index");
     if (["send", "full-send"].includes(mode)) seq.push("send-newsletter", "send-deal-alerts");
     for (const name of seq) {
       if (name === "process-content") {

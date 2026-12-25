@@ -20,7 +20,7 @@ import {
   RadarItem,
   Scoreboard,
 } from "./content.ts";
-import { compactDeals, dealGroups, fundLedger, LedgerEntry, LedgerGroup, peopleByFirm, priceLine, publisher, quoteCells, rundown, StripItem, TopItem } from "./layout.ts";
+import { compactDeals, dealGroups, emailFunds, fundLedger, LedgerEntry, LedgerGroup, peopleByFirm, priceLine, publisher, quoteCells, rundown, storyOf, StripItem, TopItem } from "./layout.ts";
 import { partnerLink } from "./partners.ts";
 import { mailLink } from "./links.ts";
 
@@ -155,7 +155,11 @@ ${lines.map((l, i) => `<div class="k" style="margin-top:${i ? 4 : 6}px;font-size
 </td></tr>`;
 }
 
-function lede(c: NewsletterContentV2, greeting: string): string {
+/** "Read the full story →", to the deal's page on our own site. */
+const storyLink = (site: string, path: string, top = 6) =>
+  `<div class="k" style="margin-top:${top}px;font-family:${SANS};font-size:13px;line-height:1.5;color:${INK};"><a href="${e(`${site.replace(/\/$/, "")}${path}`)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">Read the full story</a> &rarr;</div>`;
+
+function lede(c: NewsletterContentV2, greeting: string, site = ""): string {
   const note = c.editors_note;
   if (!note) return "";
   const paras = (note.paragraphs ?? []).filter(Boolean)
@@ -166,7 +170,9 @@ function lede(c: NewsletterContentV2, greeting: string): string {
   const lead = (c.deal_tracker ?? []).find((d) => d.featured);
   const price = lead && note.paragraphs?.length ? priceLine(lead) : [];
   const priceRow = price.length ? `<div class="k" style="margin-top:6px;font-family:${SANS};font-size:13px;font-weight:700;letter-spacing:0.3px;color:${INK};">${price.map(e).join(DOT)}</div>` : "";
-  return section("The Lede", undefined, `${greeting ? `<div class="m" style="font-size:13px;color:${MUTED};margin-bottom:6px;">${greeting}</div>` : ""}<h2 class="k" style="font-family:${SERIF};font-size:23px;line-height:1.25;font-weight:700;color:${INK};margin:0;">${e(note.headline)}</h2>${priceRow}${paras}`);
+  // The Lede is the short of it. When the desk wrote the deal up in full, the page is one click away.
+  const story = site && note.paragraphs?.length ? storyOf(lead) ?? storyOf((c.below_radar ?? []).find((r) => r.lead)) : null;
+  return section("The Lede", undefined, `${greeting ? `<div class="m" style="font-size:13px;color:${MUTED};margin-bottom:6px;">${greeting}</div>` : ""}<h2 class="k" style="font-family:${SERIF};font-size:23px;line-height:1.25;font-weight:700;color:${INK};margin:0;">${e(note.headline)}</h2>${priceRow}${paras}${story ? storyLink(site, story.path, 10) : ""}`);
 }
 
 // ---- deals -------------------------------------------------------------------
@@ -202,14 +208,21 @@ function dealGroup(g: LedgerGroup, editorView = false): string {
 }
 
 /** One picked deal: the line, the short facts under it, and the take's first sentence when it has one. */
-function topEntry(t: TopItem, n: number, editorView = false): string {
+function topEntry(t: TopItem, n: number, editorView = false, site = ""): string {
   const num = `<span class="m" style="color:${MUTED};">${n}.</span> `;
+  const note = draftNote(editorView, [t.deal?.source ?? (t.scoop ? `${t.scoop.confirmed ? "" : "UNCONFIRMED · "}${t.scoop.found_via} · ${t.scoop.source}` : null)]);
+  // A deal the desk wrote up: its headline, the facts line, the short version, and the way to the rest.
+  if (t.story && site) {
+    const href = `${site.replace(/\/$/, "")}${t.story.path}`;
+    return `<div class="k" style="font-size:15px;line-height:1.4;color:${INK};">${num}<a href="${e(href)}" class="k" style="color:${INK};font-weight:700;text-decoration:none;">${e(t.story.headline)}</a></div>
+<div class="m" style="margin-top:2px;font-size:12px;line-height:1.5;color:${MUTED};">${t.data.map(e).join(DOT)}</div><div class="b" style="margin-top:5px;font-family:${SERIF};font-size:14.5px;line-height:1.55;color:${BODY};">${e(t.story.brief)}</div>${storyLink(site, t.story.path, 5)}${note}`;
+  }
   const line = t.kind === "scoop"
     // A scoop never links out: the page we found it on would say how we found it.
     ? `${num}<b class="k" style="color:${INK};">${e(t.lead)}</b>`
     : `${num}<b>${e(t.lead)}</b> ${link(t.url, t.target ?? "")}${t.desc ? `<span class="b" style="color:${BODY};">, ${e(t.desc)}</span>` : ""}`;
   return `<div class="k" style="font-size:15px;line-height:1.4;color:${INK};">${line}</div>
-<div class="m" style="margin-top:2px;font-size:12px;line-height:1.5;color:${MUTED};">${t.data.map(e).join(DOT)}</div>${tight >= 2 ? "" : text(t.hook, 13, 2)}${draftNote(editorView, [t.deal?.source ?? (t.scoop ? `${t.scoop.confirmed ? "" : "UNCONFIRMED · "}${t.scoop.found_via} · ${t.scoop.source}` : null)])}`;
+<div class="m" style="margin-top:2px;font-size:12px;line-height:1.5;color:${MUTED};">${t.data.map(e).join(DOT)}</div>${tight >= 2 ? "" : text(t.hook, 13, 2)}${note}`;
 }
 
 /** "Add-ons (17): Wind Point / Greens Master Lawn · HGGC / Alliger Financial, Tanglewood …" */
@@ -226,10 +239,10 @@ function strip(name: string, items: StripItem[], max = 12): string {
  * Deals for subscribers: the few worth reading, then every other deal as a name on a strip, then
  * a link to the full ledger on the web, which keeps every deal with its terms and advisors.
  */
-function deals(c: NewsletterContentV2, weekly: boolean, webUrl: string, editorView = false): string {
+function deals(c: NewsletterContentV2, weekly: boolean, webUrl: string, editorView = false, site = ""): string {
   const k = compactDeals(c);
   if (!k.total) return "";
-  const picked = k.top.map((t, i) => topEntry(t, i + 1, editorView));
+  const picked = k.top.map((t, i) => topEntry(t, i + 1, editorView, site));
   const rest = k.addons.reduce((s, i) => s + i.targets.length, 0) + k.others.reduce((s, i) => s + i.targets.length, 0);
   const more = rest || k.total > k.top.length
     ? `<div class="k" style="margin-top:12px;font-size:14px;line-height:1.5;color:${INK};"><a href="${e(webUrl)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">All ${k.total} deals ${weekly ? "this week" : "today"}, with terms and advisors</a> &rarr;</div>`
@@ -257,9 +270,12 @@ export function fullLedger(c: NewsletterContentV2, weekly: boolean, webUrl: stri
 
 // ---- funds, people, the rest -------------------------------------------------
 
-function funds(list: FundRow[], editorView = false): Part | null {
-  const ledger = fundLedger(list);
+function funds(list: FundRow[], editorView = false, site = ""): Part | null {
+  // The email carries the fund raises worth a line; the site's fund page keeps every one.
+  const picked = emailFunds(list);
+  const ledger = fundLedger(picked.shown);
   if (!ledger.length) return null;
+  const more = picked.more && site ? `<div class="k" style="margin-top:10px;font-family:${SANS};font-size:13px;line-height:1.5;color:${INK};"><a href="${e(`${site.replace(/\/$/, "")}/funds`)}" class="k" style="color:${INK};font-weight:700;text-decoration:underline;">${picked.more} more in the fund tracker</a> &rarr;</div>` : "";
   const trs = ledger.map((f) => {
     const status = [f.status, f.over].filter(Boolean).join(" &middot; ");
     return `<tr>
@@ -267,7 +283,7 @@ function funds(list: FundRow[], editorView = false): Part | null {
 <td class="l" valign="top" align="right" style="padding:8px 0;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:14px;line-height:1.4;white-space:nowrap;">${f.amount ? `<b class="k" style="color:${INK};">${e(f.amount)}</b>${f.against ? ` <span class="m" style="font-size:12px;color:${MUTED};">${e(f.against)}</span>` : ""}<br>` : ""}<span class="m" style="font-size:12px;color:${MUTED};">${status}</span></td>
 </tr>`;
   }).join("");
-  return { name: "Fund closes", sub: "raised against target", body: `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${trs}</table>` };
+  return { name: "Fund closes", sub: "raised against target", body: `<table width="100%" cellpadding="0" cellspacing="0" role="presentation">${trs}</table>${more}` };
 }
 
 function people(items: Article[]): Part | null {
@@ -430,13 +446,13 @@ function build(c: NewsletterContentV2, o: IssueEmailOptions): string {
 
   const sections = [
     rundownBlock(c),
-    lede(c, greeting),
+    lede(c, greeting, o.siteUrl),
     partnerUnits(c, o, "presenting"),
     // Scoops run inside Deals, ranked with the rest. The full ledger lives on the web issue page.
-    deals(c, weekly, o.webUrl, o.editorView),
+    deals(c, weekly, o.webUrl, o.editorView, o.siteUrl),
     partnerUnits(c, o, "mid"),
     // Fewer headings: the small sections share one. A part alone keeps its own name.
-    grouped("Funds and people", [funds(c.fund_tracker, o.editorView), people(c.people_moves)]),
+    grouped("Funds and people", [funds(c.fund_tracker, o.editorView, o.siteUrl), people(c.people_moves)]),
     scoreboard(c.scoreboard, weekly),
     grouped("Elsewhere", [
       editorItems("On the Market", "processes we're hearing about", c.on_the_market),

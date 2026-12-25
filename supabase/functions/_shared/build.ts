@@ -18,7 +18,7 @@ export const CLASSIFY_BUDGET_MS = 60_000;
 export const tickBudget = (step: string) => (step === "process-content" ? CLASSIFY_BUDGET_MS : TICK_BUDGET_MS);
 export const STEP_TIMEOUT_MS = 105_000; // stop waiting for one step after this; the step itself may carry on
 const MAX_GENERATE_TRIES = 3;
-const DESK = ["desk-report", "desk-write", "desk-edit", "desk-headline"];
+const DESK = ["desk-report", "desk-write", "desk-stories", "desk-edit", "desk-headline"];
 const MAX_CLASSIFY_BATCHES = 160;
 
 export const chicago = (d: Date) => {

@@ -193,7 +193,9 @@ function Entry({ x }: { x: LedgerEntry }) {
         {x.desc && <span className="text-foreground/80">, {x.desc}</span>}
       </p>
       <p className="text-xs text-muted-foreground mt-0.5"><b className="text-foreground">{x.type}</b>{x.data.map((d, i) => <span key={i}> · {d}</span>)}</p>
-      {x.note && <p className="text-[13px] text-foreground/80 leading-relaxed mt-1">{x.note}</p>}
+      {x.deal.story?.brief && /^\/deals\/[a-z0-9-]+$/.test(x.deal.story.path ?? "") ? (
+        <p className="text-[13px] text-foreground/80 leading-relaxed mt-1">{x.deal.story.brief} <a href={x.deal.story.path} className="font-bold underline text-foreground">Read the full story</a></p>
+      ) : x.note && <p className="text-[13px] text-foreground/80 leading-relaxed mt-1">{x.note}</p>}
       {x.take && <p className="text-[13px] text-foreground/80 leading-relaxed mt-1"><b className="text-foreground">Our read:</b> {x.take}</p>}
       <File lines={x.file} />
     </div>

@@ -48,7 +48,12 @@ export interface DealRow {
   file?: string[];
   /** Set by the edit desk. "brief" runs as one line. Unset on older issues, which render in full. */
   tier?: "full" | "brief";
+  /** Set by the desk when the deal has a full write-up on the site. */
+  story?: StoryRef | null;
 }
+
+/** A deal's full write-up on the site: its address, headline and the short version the email prints. */
+export interface StoryRef { id: string; path: string; headline: string; brief: string }
 
 /** A deal or signal nobody announced: banker tombstone, trade/local press, portfolio page, filing. */
 export interface RadarItem {
@@ -59,6 +64,10 @@ export interface RadarItem {
   source_url: string | null;
   confirmed: boolean;     // false = a signal (e.g. new name on a portfolio page), worded as such
   file?: string[];
+  deal?: { sponsor: string; target: string };
+  story?: StoryRef | null;
+  /** Set by the desk when the Lede is this item's story, so the list below does not run it twice. */
+  lead?: boolean;
 }
 
 export interface Scoreboard {

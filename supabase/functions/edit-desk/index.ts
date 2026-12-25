@@ -1,10 +1,13 @@
-// The writers' desk. Runs after generate-newsletter has drafted the issue, in four short stages,
+// The writers' desk. Runs after generate-newsletter has drafted the issue, in five short stages,
 // each its own invocation so none runs long:
 //
 //   report    picks the few deals worth reporting and builds a packet on each: the source page
 //             itself, cited facts from a web search, and the sponsor's history in our tracker.
 //   write     rewrites the Lede as one reported story and writes takes from the packets. A take
 //             runs only when it adds something the item does not already say.
+//   stories   writes a full news story on each reported deal, checked sentence by sentence against
+//             its packet, and saves it to the deal's page on the site. The issue keeps a short
+//             version and the address, and the email links to it.
 //   edit      a second pass whose only job is cutting: restated takes, one sentence frame used
 //             three times, bookkeeping showing through, a table read aloud. Then tiers the deals.
 //   headline  a dozen subject lines, scored against the rules in _shared/desk.ts; the best one runs.
@@ -18,7 +21,7 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import type { NewsletterContentV2 } from "../_shared/content.ts";
-import { type DeskRow, type Issue, type Packet, type RadarTake, type Stage, stageEdit, stageHeadline, stageReport, STAGES, stageWrite, startStage } from "./stages.ts";
+import { type DeskRow, type Issue, type Packet, type RadarTake, type Stage, stageEdit, stageHeadline, stageReport, STAGES, stageStories, stageWrite, startStage } from "./stages.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -61,7 +64,7 @@ serve(async (req: Request): Promise<Response> => {
     };
 
     const said: string[] = [];
-    const run = { report: stageReport, write: stageWrite, edit: stageEdit, headline: stageHeadline }[stage];
+    const run = { report: stageReport, write: stageWrite, stories: stageStories, edit: stageEdit, headline: stageHeadline }[stage];
     const result = await run(supabase, issue, desk, said) as { packets?: Packet[]; content?: NewsletterContentV2; subject?: string; preheader?: string | null; headline?: unknown };
 
     const patch: Record<string, unknown> = {};

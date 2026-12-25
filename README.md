@@ -8,7 +8,7 @@ The lower middle market, every weekday morning. A Vite + React front end (Vercel
 |---|---|---|
 | 5:00pm | Scrape firm newsrooms, wires, trades; AI-classify; drop mega-caps and non-NA items | `scrape-*`, `process-content` |
 | 5:05pm | Extract structured deals/funds (disclosed figures only), write the Lede, subject, "why it matters", deal takes, By the numbers, The Read | `generate-newsletter` |
-| 5:10pm | The writers' desk works on that draft in four short stages: report out the best deals, rewrite the Lede and takes from the reporting, cut what repeats, pick the subject line | `edit-desk` (steps `desk-report`, `desk-write`, `desk-edit`, `desk-headline`) |
+| 5:10pm | The writers' desk works on that draft in five short stages: report out the best deals, rewrite the Lede and takes from the reporting, write a full story on each reported deal for its page on the site, cut what repeats, pick the subject line | `edit-desk` (steps `desk-report`, `desk-write`, `desk-stories`, `desk-edit`, `desk-headline`) |
 | evening | Editor opens `/admin` → **Desk**, edits the Lede, cuts what doesn't belong, adds *On the market* / *Overheard* items, clicks **Approve for 6am** | — |
 | 5:00am (6 ET) | Send the approved issue; log a `sent` event per recipient | `daily-newsletter-pipeline` mode=`send` → `send-newsletter` |
 | all day | Opens, clicks, bounces, complaints arrive from Resend | `resend-webhook` |
