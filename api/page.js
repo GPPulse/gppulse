@@ -2,7 +2,8 @@
 // slots (head and body) with that page's own title, description, structured data and text.
 // Private pages (/admin, /preferences, /unsubscribe, /vote) skip this and get the bare shell.
 
-import { document_, loadShell } from "./_lib/core.js";
+import { randomBytes } from "node:crypto";
+import { csp, document_, loadShell, withNonce } from "./_lib/core.js";
 import { render } from "./_lib/pages.js";
 
 export default async function handler(req, res) {
@@ -22,6 +23,10 @@ export default async function handler(req, res) {
     html = shell ?? `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>The GP Pulse</title></head><body><p>The GP Pulse is having trouble loading. Please try again in a minute.</p></body></html>`;
     status = shell ? 200 : 503;
   }
+  // A fresh nonce for this response's inline scripts. A cached copy keeps its header and body together.
+  const nonce = randomBytes(16).toString("base64");
+  html = withNonce(html, nonce);
+  res.setHeader("Content-Security-Policy", csp(nonce));
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   // A page that exists may be served a little stale while it refreshes. A 404 may not: an issue's
   // address is a 404 until the moment it sends, and must turn into the issue straight away.

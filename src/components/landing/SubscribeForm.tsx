@@ -22,6 +22,8 @@ export const SubscribeForm = ({ source = "web", compact }: Props) => {
   const [done, setDone] = useState<null | { referral_code: string; prefs_token?: string; existing: boolean }>(null);
   const [role, setRole] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // A field no person sees or fills. Scripts that fill every field identify themselves by it.
+  const [trap, setTrap] = useState("");
   const { toast } = useToast();
   const refCode = searchParams.get("ref") || currentRef() || null;
 
@@ -35,7 +37,7 @@ export const SubscribeForm = ({ source = "web", compact }: Props) => {
     setIsLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke("manage-subscribers", {
-        body: { action: "add", email: clean, referral_code: refCode || undefined, source: sourceWithCampaign(source, currentCampaign()) },
+        body: { action: "add", email: clean, referral_code: refCode || undefined, source: sourceWithCampaign(source, currentCampaign()), company_site: trap || undefined },
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
@@ -72,9 +74,9 @@ export const SubscribeForm = ({ source = "web", compact }: Props) => {
         <div className="flex items-start gap-3 p-4 border-2 border-foreground bg-secondary">
           <Check className="h-5 w-5 mt-0.5 shrink-0" />
           <div>
-            <p className="font-bold">{done.existing ? "You're already on the list." : "You're in. First issue hits at 6am ET."}</p>
+            <p className="font-bold">You're in. The next issue arrives at 6:00am ET on the next weekday.</p>
             <p className="text-sm text-muted-foreground mt-0.5">
-              {done.existing ? "Check your inbox tomorrow morning." : "A short welcome note is on its way. Drag it to Primary so we don't land in Promotions."}
+              If you're new, a short welcome note is on its way. Drag it to Primary so issues don't land in Promotions.
             </p>
           </div>
         </div>
@@ -134,7 +136,8 @@ export const SubscribeForm = ({ source = "web", compact }: Props) => {
           autoComplete="email"
           required
         />
-        <Button type="submit" size="lg" className="h-12 px-6 font-medium shadow-sm hover:shadow-md transition-shadow" disabled={isLoading}>
+        <input type="text" name="company_site" value={trap} onChange={(e) => setTrap(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute -left-[9999px] h-0 w-0 opacity-0" />
+                <Button type="submit" size="lg" className="h-12 px-6 font-medium shadow-sm hover:shadow-md transition-shadow" disabled={isLoading}>
           {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>Subscribe<ArrowRight className="h-4 w-4 ml-2" /></>}
         </Button>
       </form>

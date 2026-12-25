@@ -18,7 +18,7 @@ export const SITE = {
   image: "https://thegppulse.com/og.png",
   // Add the X, LinkedIn and Instagram profile addresses here once they exist; they go into the
   // organization's structured data so search engines tie the accounts to the site.
-  sameAs: [],
+  sameAs: ["https://x.com/TheGPPulse"],
 };
 
 export const esc = (s) =>
@@ -116,7 +116,7 @@ export const _resetProof = () => { proofCache = null; };
  */
 export function signupBox({ source = "page", proof = null, heading = "Get tomorrow's issue.", id = "" } = {}) {
   const line = proofLine(proof);
-  return `<div class="sub"${id ? ` id="${id}"` : ""}><strong class="h">${esc(heading)}</strong><span>The GP Pulse is a free weekday email on lower middle market private equity.${line ? ` ${esc(line)}` : ""}</span><form data-sub="${esc(source)}" action="/#subscribe" method="get"><input type="email" name="email" required placeholder="you@yourfirm.com" autocomplete="email" aria-label="Email address"><button type="submit">Subscribe free</button></form><span class="m">Free. Weekday mornings at 6:00am ET. One click to leave. <a href="/sample">See a sample issue</a>.</span><span class="m">Or send a blank email to <a href="mailto:${SITE.subscribeEmail}?subject=Subscribe">${SITE.subscribeEmail}</a>.</span></div>`;
+  return `<div class="sub"${id ? ` id="${id}"` : ""}><strong class="h">${esc(heading)}</strong><span>The GP Pulse is a free weekday email on lower middle market private equity.${line ? ` ${esc(line)}` : ""}</span><form data-sub="${esc(source)}" action="/#subscribe" method="get"><input type="email" name="email" required placeholder="you@yourfirm.com" autocomplete="email" aria-label="Email address"><input type="text" name="company_site" tabindex="-1" autocomplete="off" aria-hidden="true" class="hp"><button type="submit">Subscribe free</button></form><span class="m">Free. Weekday mornings at 6:00am ET. One click to leave. <a href="/sample">See a sample issue</a>.</span><span class="m">Or send a blank email to <a href="mailto:${SITE.subscribeEmail}?subject=Subscribe">${SITE.subscribeEmail}</a>.</span></div>`;
 }
 
 /** "Forward this": a mail link that carries the page's address, and the address itself to copy. */
@@ -151,7 +151,7 @@ export function signupClient(U, K, win) {
     var source = (tag ? name.slice(0, 16) + "|" + tag : name).slice(0, 60);
     w.fetch(U + "/functions/v1/manage-subscribers", {
       method: "POST", headers: { "content-type": "application/json", apikey: K, authorization: "Bearer " + K },
-      body: JSON.stringify({ action: "add", email: email, referral_code: ref || undefined, source: source }),
+      body: JSON.stringify({ action: "add", email: email, referral_code: ref || undefined, source: source, company_site: (f.querySelector("input[name=company_site]") || {}).value || undefined }),
     }).then(function (r) { return r.json().then(function (j) { if (!r.ok || !j || j.error) throw new Error("x"); return j; }); }).then(function (j) {
       var box = f.parentNode, code = j.subscriber && j.subscriber.referral_code, existing = j.message === "Subscriber already exists";
       var add = function (tagName, text, parent) { var el = doc.createElement(tagName); el.textContent = text; (parent || box).appendChild(el); return el; };
@@ -252,12 +252,42 @@ const HEAD = /<!--seo:head-->[\s\S]*?<!--\/seo:head-->/;
 const BODY = /<!--seo:body-->[\s\S]*?<!--\/seo:body-->/;
 let shellCache = null;
 
+/** Hosts this site is served from. The shell is only ever fetched from one of them. */
+export const ownHost = (host) => /^(www\.)?thegppulse\.com$|^gppulse[a-z0-9-]*\.vercel\.app$|^localhost(:\d+)?$/i.test(String(host ?? ""));
+
+/**
+ * The Content-Security-Policy for a server-rendered page. Scripts run only from this site, plus the
+ * two small inline scripts that carry this response's nonce. Nothing may frame the site, and forms
+ * post only to it.
+ */
+export function csp(nonce) {
+  let db = "https://*.supabase.co";
+  try { db = new URL(process.env.VITE_SUPABASE_URL).origin; } catch { /* keep the wildcard */ }
+  return [
+    "default-src 'self'",
+    `script-src 'self'${nonce ? ` 'nonce-${nonce}'` : ""}`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob: https:",
+    `connect-src 'self' ${db} ${db.replace(/^https:/, "wss:")}`,
+    "frame-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+    "manifest-src 'self'",
+    "upgrade-insecure-requests",
+  ].join("; ");
+}
+/** Marks the page's inline scripts (the ones with no attributes) with this response's nonce. */
+export const withNonce = (html, nonce) => String(html).replace(/<script>/g, `<script nonce="${nonce}">`);
+
 export async function loadShell(host) {
   if (shellCache) return shellCache;
   // 1) Written into the function bundle by scripts/postbuild.mjs during the Vercel build.
   if (typeof builtShell === "string" && HEAD.test(builtShell)) return (shellCache = builtShell);
   // 2) The same file as a static asset of this deployment.
-  if (host && /^[a-z0-9.-]+(:\d+)?$/i.test(host)) {
+  if (ownHost(host)) {
     try {
       const r = await fetch(`https://${host}/shell.html`, { signal: deadline(3000) });
       const t = r.ok ? await r.text() : "";
@@ -271,11 +301,11 @@ export async function loadShell(host) {
 export const _setShell = (s) => { shellCache = s; };
 
 const NAV = [["/deals", "Deals"], ["/sponsors", "Sponsors"], ["/comps", "Comps"], ["/pricing", "Loan pricing"], ["/funds", "Funds"], ["/people-moves", "People"], ["/archive", "Archive"], ["/about", "About"]];
-const FOOT = [["/deals/roundups", "Weekly roundups"], ["/sample", "Sample issue"], ["/deal-stats", "Index"], ["/tip", "Send a tip"], ["/referrals", "Referrals"], ["/privacy", "Privacy"], ["/feed.xml", "RSS"]];
+const FOOT = [["/best-private-equity-newsletters", "PE newsletters compared"], ["/deals/roundups", "Weekly roundups"], ["/sample", "Sample issue"], ["/deal-stats", "Index"], ["/tip", "Send a tip"], ["/referrals", "Referrals"], ["/privacy", "Privacy"], ["/feed.xml", "RSS"]];
 
 // Shown until the app starts, and for good to readers and crawlers that do not run JavaScript.
 // If the app has not started after four seconds (a blocked script, a failed download), it comes back.
-const STYLE = `<style>#ssr{max-width:760px;margin:0 auto;padding:24px 16px 64px;font:16px/1.6 Georgia,"Times New Roman",serif;color:#000}#ssr nav{font:13px/1.8 ui-sans-serif,system-ui,sans-serif;margin:0 0 24px}#ssr nav a{margin-right:14px;color:#000}#ssr h1{font:700 30px/1.2 ui-sans-serif,system-ui,sans-serif;margin:16px 0}#ssr h2{font:700 20px/1.3 ui-sans-serif,system-ui,sans-serif;margin:32px 0 8px;border-top:2px solid #000;padding-top:12px}#ssr h3{font:700 16px/1.4 ui-sans-serif,system-ui,sans-serif;margin:18px 0 4px}#ssr table{border-collapse:collapse;width:100%;font:13px/1.4 ui-sans-serif,system-ui,sans-serif}#ssr th,#ssr td{text-align:left;padding:6px 8px;border-bottom:1px solid #ddd;vertical-align:top}#ssr .k{font:700 11px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.12em}#ssr .m{color:#555;font-size:14px}#ssr a{color:#0f5c3e;text-decoration:underline}#ssr header>a,#ssr nav a{text-decoration:none}#ssr p{margin:10px 0}#ssr ul,#ssr ol{margin:8px 0 16px;padding-left:22px;list-style:revert}#ssr li{margin:6px 0}#ssr dd{margin:0 0 10px}#ssr .tw{overflow-x:auto}#ssr dl.f{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:16px 0;font:14px/1.5 ui-sans-serif,system-ui,sans-serif}#ssr dl.f dt{color:#555}#ssr dl.f dd{margin:0}#ssr .sub{border:2px solid #000;padding:16px;margin:24px 0;background:#f4f3ee;font:15px/1.5 ui-sans-serif,system-ui,sans-serif}#ssr .sub .h{display:block;font-size:18px;line-height:1.3;margin-bottom:4px}#ssr .sub form{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 8px}#ssr .sub input{flex:1 1 220px;min-width:0;height:44px;padding:0 12px;border:2px solid #000;border-radius:0;background:#fff;color:#000;font:16px ui-sans-serif,system-ui,sans-serif}#ssr .sub button{height:44px;padding:0 18px;border:2px solid #000;background:#000;color:#fff;font:700 15px ui-sans-serif,system-ui,sans-serif;cursor:pointer}#ssr .sub button:disabled{opacity:.5}#ssr .sub span{display:block}#ssr code{font:13px ui-monospace,monospace;word-break:break-all}#ssr .fw{border-top:1px solid #ddd;margin-top:32px;padding-top:12px;font:14px/1.6 ui-sans-serif,system-ui,sans-serif}.js #ssr{display:none}</style><script>(function(d){var e=d.documentElement;e.classList.add("js");setTimeout(function(){var r=d.getElementById("root");if(r&&d.getElementById("ssr"))e.classList.remove("js")},4000)})(document)</script>`;
+const STYLE = `<style>#ssr{--ink:#000;--green:#0f5c3e;--ledger:#eaf0eb;--rule:#d4d4d4;max-width:820px;margin:0 auto;padding:0 20px 72px;font:17px/1.65 Lora,Georgia,"Times New Roman",serif;color:var(--ink);overflow-x:clip}#ssr header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 24px;padding:14px 0;margin:0 0 28px;background:#000;color:#fff;box-shadow:0 0 0 100vmax #000;clip-path:inset(0 -100vmax)}#ssr header>a{color:#fff;font:800 19px/1 "Space Grotesk",ui-sans-serif,system-ui,sans-serif;letter-spacing:-.02em;text-decoration:none}#ssr nav{font:14px/1.9 "Space Grotesk",ui-sans-serif,system-ui,sans-serif;margin:0}#ssr nav a{margin-right:16px;color:inherit;text-decoration:none}#ssr nav a:hover{text-decoration:underline;text-underline-offset:4px}#ssr header nav a:last-child{margin-right:0;background:#fff;color:#000;padding:5px 12px}#ssr h1{font:800 clamp(30px,5.2vw,44px)/1.08 "Space Grotesk",ui-sans-serif,system-ui,sans-serif;letter-spacing:-.03em;margin:14px 0 18px;text-wrap:balance}#ssr h2{font:700 23px/1.25 "Space Grotesk",ui-sans-serif,system-ui,sans-serif;letter-spacing:-.015em;margin:40px 0 10px;border-top:2px solid #000;padding-top:14px}#ssr h3{font:700 17px/1.4 "Space Grotesk",ui-sans-serif,system-ui,sans-serif;margin:22px 0 4px}#ssr table{border-collapse:collapse;width:100%;font:14px/1.45 "Space Grotesk",ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums}#ssr th{font-weight:700;border-bottom:2px solid #000;white-space:nowrap}#ssr th,#ssr td{text-align:left;padding:9px 10px 9px 0;vertical-align:top}#ssr td{border-bottom:1px solid var(--rule)}#ssr tbody tr:hover td{background:var(--ledger)}#ssr .k{font:600 14px/1.4 "Space Grotesk",ui-sans-serif,system-ui,sans-serif;color:var(--green);margin:0}#ssr .m{color:#555;font-size:14.5px}#ssr a{color:var(--green);text-decoration:underline;text-underline-offset:3px}#ssr a:focus-visible,#ssr button:focus-visible,#ssr input:focus-visible{outline:3px solid var(--green);outline-offset:2px}#ssr p{margin:12px 0}#ssr ul,#ssr ol{margin:10px 0 18px;padding-left:22px;list-style:revert}#ssr li{margin:7px 0}#ssr dd{margin:0 0 12px}#ssr .tw{overflow-x:auto}#ssr dl.f{display:grid;grid-template-columns:max-content 1fr;gap:8px 18px;margin:18px 0;padding:14px 16px;background:var(--ledger);font:15px/1.5 "Space Grotesk",ui-sans-serif,system-ui,sans-serif}#ssr dl.f dt{color:#444}#ssr dl.f dd{margin:0;font-weight:600}#ssr .sub{border:2px solid #000;padding:20px;margin:30px 0;background:#000;color:#fff;font:15.5px/1.5 "Space Grotesk",ui-sans-serif,system-ui,sans-serif;box-shadow:8px 8px 0 0 var(--green)}#ssr .sub .h{display:block;font-size:21px;line-height:1.25;letter-spacing:-.01em;margin-bottom:4px}#ssr .sub form{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 10px}#ssr .sub input{flex:1 1 220px;min-width:0;height:48px;padding:0 14px;border:2px solid #fff;border-radius:0;background:#fff;color:#000;font:16px "Space Grotesk",ui-sans-serif,system-ui,sans-serif}#ssr .sub button{height:48px;padding:0 20px;border:2px solid #fff;background:var(--green);color:#fff;font:700 15.5px "Space Grotesk",ui-sans-serif,system-ui,sans-serif;cursor:pointer}#ssr .sub button:hover{background:#fff;color:#000}#ssr .sub button:disabled{opacity:.5}#ssr .sub span{display:block}#ssr .sub .m{color:#bdbdbd}#ssr .sub a{color:#fff}#ssr .sub code{color:#fff}#ssr .hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}#ssr code{font:13px ui-monospace,monospace;word-break:break-all}#ssr .fw{border-top:1px solid var(--rule);margin-top:36px;padding-top:14px;font:14.5px/1.6 "Space Grotesk",ui-sans-serif,system-ui,sans-serif}#ssr footer{margin-top:48px}#ssr footer nav{margin:18px 0 6px}#ssr footer nav a{color:#000}.js #ssr{display:none}</style><script>(function(d){var e=d.documentElement;e.classList.add("js");setTimeout(function(){var r=d.getElementById("root");if(r&&d.getElementById("ssr"))e.classList.remove("js")},4000)})(document)</script>`;
 
 function frame(main, page = {}) {
   const nav = (items) => items.map(([h, l]) => `<a href="${h}">${l}</a>`).join("");

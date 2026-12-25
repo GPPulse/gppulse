@@ -238,3 +238,35 @@ describe("firm pages", () => {
     expect(sitemapXml([], "2026-12-09", e)).toContain("https://thegppulse.com/sponsors/kian-capital-partners");
   });
 });
+
+describe("security headers and the newsletter guide", () => {
+  it("gives every inline script the response's nonce and allows scripts from nowhere else", async () => {
+    const { csp, withNonce } = await import("../../api/_lib/core.js");
+    const html = withNonce(document_(SHELL, (await render("/about")).page), "abc123");
+    const inline = html.match(/<script(?![^>]*\b(src|type)=)[^>]*>/g) ?? [];
+    expect(inline.length).toBeGreaterThan(0);
+    for (const tag of inline) expect(tag).toBe('<script nonce="abc123">');
+    const policy = csp("abc123");
+    expect(policy).toContain("script-src 'self' 'nonce-abc123'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).not.toContain("unsafe-eval");
+    expect(policy.split("script-src")[1].split(";")[0]).not.toContain("unsafe-inline");
+  });
+  it("only fetches the shell from this site's own hosts", async () => {
+    const { ownHost } = await import("../../api/_lib/core.js");
+    expect(ownHost("thegppulse.com")).toBe(true);
+    expect(ownHost("www.thegppulse.com")).toBe(true);
+    expect(ownHost("evil.example")).toBe(false);
+    expect(ownHost("thegppulse.com.evil.example")).toBe(false);
+  });
+  it("serves the comparison guide as an indexable static page that names itself among the others", async () => {
+    const out = await render("/best-private-equity-newsletters");
+    expect(out.status).toBe(200);
+    const html = document_(SHELL, out.page);
+    expect(html).toContain("<h1>The best private equity newsletters, and who each one is for</h1>");
+    expect(html).toContain('rel="canonical" href="https://thegppulse.com/best-private-equity-newsletters"');
+    expect(html).toContain("which is one of the letters on this list");
+    expect(html).toContain('"@type":"FAQPage"');
+    expect(html).not.toContain("noindex");
+  });
+});

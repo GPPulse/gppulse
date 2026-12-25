@@ -2,7 +2,7 @@
 
 import { cleanDeals, crumbs, deadline, DEAL_TYPE, esc, fmtMillions, fmtMultiple, forwardBlock, FUND_STATUS, ISSUE_LIST, issuePath, loadProof, longDate, ORG, proofCounts, rankSponsors, safeUrl, sb, shortDate, signupBox, SITE, isFirmName, sourceLabel, sponsorSlug, splitSponsors } from "./core.js";
 import { dealHeadline, dealIdFromSlug, dealPage, dealPath, hubPage, monthPage, sectorPage, statePage, weekOf, weekPage } from "./tracker.js";
-import { AD_PLACEMENTS, AD_RULES, AD_WHO, EDITOR_BIO, FAQS, PRINCIPLES, TITLES } from "./copy.js";
+import { AD_PLACEMENTS, AD_RULES, AD_WHO, EDITOR_BIO, FAQS, GUIDE_FAQS, GUIDE_UPDATED, NEWSLETTER_GUIDE, PRINCIPLES, TITLES } from "./copy.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SLUG = /^[a-z0-9-]{1,80}$/i;
@@ -58,8 +58,8 @@ async function home() {
   const latest = tracked.filter((d) => dealPath(d)).sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""))).slice(0, 12);
   const week = weekOf(centralToday());
   const main = `
-<h1>${esc(SITE.tagline)}</h1>
-<p>The GP Pulse is a free weekday email briefing for lower middle market private equity. It covers the $2–25M EBITDA deals that never get a press release, the sub-$1B funds in market, who moved where, and the credit numbers that change your leverage math. Ten minutes, before the open.</p>
+<h1>The private equity newsletter for the lower middle market.</h1>
+<p><strong>${esc(SITE.tagline)}</strong> The GP Pulse is a free weekday email briefing for lower middle market private equity. It covers the $2–25M EBITDA deals that never get a press release, the sub-$1B funds in market, who moved where, and the credit numbers that change your leverage math. Ten minutes, before the open.</p>
 <ul><li>1,500+ sponsors watched daily</li><li>Sent weekdays at 6:00am ET</li><li>Written by a working GP</li><li>Free</li></ul>
 ${signupBox({ source: "home-ssr", proof, heading: "Get tomorrow's issue." })}
 ${latest.length ? `<h2>Latest deals in the tracker</h2><ul>${latest.map((d) => `<li><a href="${dealPath(d)}">${esc(dealHeadline(d))}</a>${d.sub_sector || d.sector ? ` <span class="m">${esc(d.sub_sector || d.sector)}${d.hq_state ? `, ${esc(d.hq_state)}` : ""}</span>` : ""}</li>`).join("")}</ul><p><a href="/deals/week/${week}">This week's deals</a> · <a href="/deals/roundups">Weekly and monthly roundups, sectors and states</a> · <a href="/deals">The full tracker</a></p>` : ""}
@@ -80,6 +80,7 @@ ${PRINCIPLES.map((p) => `<h3>${esc(p.title)}</h3><p>${esc(p.body)}</p>`).join(""
 <li><a href="/pricing">Loan pricing</a>: spreads on new first-lien loans, from lender filings.</li>
 <li><a href="/funds">Fund tracker</a>: sub-$1B funds in market and closed.</li>
 <li><a href="/people-moves">People moves</a>: promotions and hires.</li>
+<li><a href="/best-private-equity-newsletters">The best private equity newsletters, compared</a>: which letter fits which job.</li>
 </ul>
 <h2>How an issue gets made</h2>
 <ol>${HOW.map(([t, d]) => `<li><strong>${t}.</strong> ${d}</li>`).join("")}</ol>
@@ -98,6 +99,56 @@ ${faqHtml()}`;
       faqLd("/"),
     ],
     cache: 300,
+  };
+}
+
+/** /best-private-equity-newsletters: a plain comparison of the letters people in the industry read. */
+async function guide() {
+  const path = "/best-private-equity-newsletters";
+  const proof = await loadProof();
+  const d = "The private equity newsletters worth reading, compared by focus, cadence and cost: which one fits large-cap news, fundraising, or lower middle market deals.";
+  const row = (n) => `<tr><td><strong>${n.url.startsWith(SITE.url) ? `<a href="/">${esc(n.name)}</a>` : `<a href="${esc(n.url)}" rel="noopener nofollow">${esc(n.name)}</a>`}</strong><br><span class="m">${esc(n.who)}</span></td><td>${esc(n.focus)}</td><td>${esc(n.cadence)}</td><td>${esc(n.cost)}</td></tr>`;
+  const main = `
+<p class="k">Guide</p>
+<h1>The best private equity newsletters, and who each one is for</h1>
+<p class="m">Updated ${esc(longDate(GUIDE_UPDATED))}. Written by The GP Pulse, which is one of the letters on this list; we say so up front and describe the others the way their own publishers do.</p>
+<p>There is no single best private equity newsletter. The right one depends on the size of deal you work on and whether your job is buying companies, raising a fund or lending to one. A partner at a $300M fund and an analyst covering mega-cap take-privates need different mornings. This page sorts the main letters by what they actually cover.</p>
+<h2>The short answer</h2>
+<ul>
+<li><strong>Lower middle market deals ($2–25M EBITDA):</strong> <a href="/">The GP Pulse</a>.</li>
+<li><strong>The largest deals and market-wide news:</strong> Axios Pro Rata, PitchBook News, Fortune Term Sheet.</li>
+<li><strong>Announced middle market transactions:</strong> PE Hub Wire, Middle Market Growth.</li>
+<li><strong>Fundraising and LP news:</strong> Private Equity International, Buyouts.</li>
+<li><strong>Original reporting on the large firms:</strong> WSJ Pro Private Equity.</li>
+</ul>
+<h2>Side by side</h2>
+<div class="tw"><table><thead><tr><th>Newsletter</th><th>What it covers</th><th>How often</th><th>Cost</th></tr></thead><tbody>${NEWSLETTER_GUIDE.map(row).join("")}</tbody></table></div>
+<p class="m">Cadence and cost are as each publisher describes them; check the publisher's page before you rely on either.</p>
+<h2>Who should read which</h2>
+${NEWSLETTER_GUIDE.map((n) => `<h3>${esc(n.name)}</h3><p>${esc(n.best)}</p>`).join("")}
+${signupBox({ source: "guide", proof, heading: "Work on lower middle market deals? Get tomorrow's issue." })}
+<h2>How to choose</h2>
+<ol>
+<li><strong>Match the deal size.</strong> Most private equity news is about funds over $1B. If you buy companies with $5M of EBITDA, a market-wide letter will show you very few deals you could have bid on.</li>
+<li><strong>Check where the figures come from.</strong> A multiple is only useful if somebody disclosed it. Ask whether a letter prints estimates.</li>
+<li><strong>Read a full issue first.</strong> <a href="/sample">Here is a recent issue of The GP Pulse</a>, and <a href="/archive">every past issue is archived</a>.</li>
+<li><strong>Keep it to two or three.</strong> One market-wide daily and one for your own corner is enough.</li>
+</ol>
+<h2>What The GP Pulse covers that the others do not</h2>
+<p>The GP Pulse watches the websites of more than 1,500 lower middle market sponsors, plus bankers, lenders and law firms, every night. Many of the deals it finds never got a press release. Each one goes into a public <a href="/deals">deal tracker</a> with the sponsor, target, sector and state, and enterprise value, EBITDA and multiple only where a party disclosed them. The same data feeds the <a href="/sponsors">most active sponsors</a> table, <a href="/comps">disclosed multiples by sector</a>, <a href="/pricing">loan pricing</a>, the <a href="/funds">sub-$1B fund tracker</a> and <a href="/people-moves">promotions and moves</a>.</p>
+<h2>Questions</h2>
+${GUIDE_FAQS.map((f) => `<h3>${esc(f.q)}</h3><p>${esc(f.a)}</p>`).join("")}
+${forwardBlock(path, "The best private equity newsletters, compared")}`;
+  return {
+    path, static: true, type: "article", published: "2026-12-24", modified: GUIDE_UPDATED, proof, source: "guide",
+    title: TITLES[path], ogTitle: "The best private equity newsletters, and who each one is for", description: d, main,
+    jsonld: [
+      { "@context": CTX, "@type": "Article", "@id": `${SITE.url}${path}#article`, headline: "The best private equity newsletters, and who each one is for", description: d, url: `${SITE.url}${path}`, datePublished: "2026-12-24", dateModified: GUIDE_UPDATED, inLanguage: "en-US", author: { "@id": `${SITE.url}/#org` }, publisher: { "@id": `${SITE.url}/#org` }, image: SITE.image, mainEntityOfPage: `${SITE.url}${path}`, about: ["Private equity", "Newsletters", "Lower middle market"] },
+      { "@context": CTX, "@type": "ItemList", name: "Private equity newsletters", numberOfItems: NEWSLETTER_GUIDE.length, itemListElement: NEWSLETTER_GUIDE.map((n, i) => ({ "@type": "ListItem", position: i + 1, name: n.name, url: n.url })) },
+      { "@context": CTX, "@type": "FAQPage", "@id": `${SITE.url}${path}#faq`, mainEntity: GUIDE_FAQS.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) },
+      crumbs([["Home", "/"], ["Best private equity newsletters", path]]),
+    ],
+    cache: 3600,
   };
 }
 
@@ -418,10 +469,10 @@ async function pricing() {
 const simple = (path, title, description, main, cache = 3600) => async () => ({ path, title, description, main, jsonld: [webPage("WebPage", path, title.split(" | ")[0], description), crumbs([["Home", "/"], [title.split(" | ")[0].split(":")[0], path]])], cache });
 
 const ROUTES = {
-  "/": home, "/deals/roundups": hub, "/sample": sample, "/about": about, "/archive": archive, "/deals": deals, "/sponsors": sponsors, "/comps": comps, "/funds": funds, "/people-moves": people, "/pricing": pricing,
+  "/": home, "/best-private-equity-newsletters": guide, "/deals/roundups": hub, "/sample": sample, "/about": about, "/archive": archive, "/deals": deals, "/sponsors": sponsors, "/comps": comps, "/funds": funds, "/people-moves": people, "/pricing": pricing,
   "/deal-stats": simple("/deal-stats", TITLES["/deal-stats"], "Weekly charts of lower middle market private equity deal volume, sector trends, deal types and disclosed valuation multiples, built from The GP Pulse tracker.", `<p class="k">Index</p><h1>Weekly deal stats</h1><p>Charts tracking lower middle market deal volume, sector trends, the mix of platforms and add-ons, fund activity and disclosed valuation multiples, built from the deals and funds in our tracker. The table behind them is on <a href="/deals">Deals</a>; medians are on <a href="/comps">Comps</a>.</p>`),
   "/tip": simple("/tip", TITLES["/tip"], "Send The GP Pulse a deal, a process or a number. Off the record, attributed by role only, and read by an editor before anything runs.", `<p class="k">Send a tip</p><h1>Seen a process? Heard a number? Tell the room.</h1><p>Everything here is off the record. We print it attributed by role only ("per a Southeast M&amp;A banker") unless you ask for credit. An editor reads every submission before anything runs, and nothing identifying a live, confidential process gets published without the sender's say-so.</p><p>The form needs JavaScript. You can also reply to any issue.</p>`),
-  "/referrals": simple("/referrals", TITLES["/referrals"], "Share The GP Pulse and earn access to the searchable deal database, the quarterly multiples report and a first look at new data products.", `<p class="k">Referrals</p><h1>Referral program</h1><p>Share The GP Pulse with people who work in the lower middle market.</p><ul><li><strong>3 referrals:</strong> searchable LMM deal database</li><li><strong>10 referrals:</strong> quarterly LMM multiples and terms report</li><li><strong>25 referrals:</strong> quarterly subscriber call with the editor</li><li><strong>50 referrals:</strong> permanent founding-member credit</li></ul><p>Subscribe and you get your own referral link to send to people in your network.</p>`),
+  "/referrals": simple("/referrals", TITLES["/referrals"], "Share The GP Pulse and earn access to the searchable deal database, the quarterly multiples report and a first look at new data products.", `<p class="k">Referrals</p><h1>Referral program</h1><p>Share The GP Pulse with people who work in the lower middle market.</p><ul><li><strong>3 referrals:</strong> searchable LMM deal database</li><li><strong>10 referrals:</strong> quarterly LMM multiples and terms report</li><li><strong>25 referrals:</strong> first look at new data products</li><li><strong>50 referrals:</strong> permanent founding-member credit</li></ul><p>Subscribe and you get your own referral link to send to people in your network.</p>`),
   "/advertise": simple("/advertise", TITLES["/advertise"], "Advertise in The GP Pulse, the weekday briefing read by lower middle market private equity deal teams, independent sponsors, lenders and bankers. Placements, rules and how to book.", `<p class="k">Advertise</p><h1>Put your firm in front of the people who do lower middle market deals.</h1><p>The GP Pulse goes to private equity deal teams, independent sponsors, lenders and bankers who work on companies with $2–25M of EBITDA. It is read before the open, for the deals nobody else has. A small number of labelled placements run in each issue.</p><h2>Placements</h2><ul>${AD_PLACEMENTS.map((a) => `<li><strong>${esc(a.name)}.</strong> ${esc(a.where)}. ${esc(a.what)}</li>`).join("")}</ul><h2>Who it works for</h2><ul>${AD_WHO.map((w) => `<li>${esc(w)}</li>`).join("")}</ul><h2>The rules</h2><ul>${AD_RULES.map((w) => `<li>${esc(w)}</li>`).join("")}</ul><p>To get the media kit and open dates, use the form on this page (it needs JavaScript) or reply to any issue.</p>`),
   "/privacy": simple("/privacy", TITLES["/privacy"], "How The GP Pulse handles subscriber data: what is collected, what it is used for, and how to leave.", `<p class="k">Privacy</p><h1>Short, because there isn't much to say.</h1><p>We collect your email address when you subscribe and, if you tell us, your first name, firm, role and sector interests. Our email provider reports whether an issue was opened and which links were clicked. We use all of it to send The GP Pulse and any sector deal alerts you opted into. We don't sell, rent or share subscriber data with anyone, and the site carries no advertising trackers or third-party analytics scripts. When an issue carries a paid placement, the advertiser is told how many readers received, opened and clicked it, as counts only; no reader is ever identified to an advertiser. Every issue has a one-click unsubscribe link.</p>`),
 };

@@ -66,6 +66,7 @@ export const PRINCIPLES = [
 // and by the app when you move between pages (src/components/SeoSync.tsx).
 export const TITLES = {
   "/": "The GP Pulse: Lower Middle Market Private Equity Newsletter",
+  "/best-private-equity-newsletters": "Best Private Equity Newsletters in 2027, Compared | The GP Pulse",
   "/about": "About The GP Pulse: Who Writes It and How It's Made",
   "/archive": "Archive: Every Issue of The GP Pulse",
   "/deals": "Lower Middle Market PE Deal Tracker | The GP Pulse",
@@ -100,4 +101,34 @@ export const AD_RULES = [
   "Advertisers have no say in coverage, and coverage of an advertiser is not softened.",
   "One presenting partner a day, so you are not one logo among six.",
   "You get a report after the run: issues, delivered, opens and clicks. Counts only; reader data is never shared.",
+];
+
+// /best-private-equity-newsletters. A plain comparison: what each letter is for, and who should read it.
+// Keep each line to what the publisher itself says it is. No prices (they change), no rankings by taste.
+export const GUIDE_UPDATED = "2026-12-24";
+export const NEWSLETTER_GUIDE = [
+  { name: "The GP Pulse", url: "https://thegppulse.com/", who: "The GP Pulse", cadence: "Weekdays, 6:00am ET", cost: "Free", focus: "Lower middle market buyouts in the US and Canada: deals under $500M, funds under $1B.",
+    best: "Deal teams, independent sponsors, lenders and bankers who work on $2–25M EBITDA companies and want the deals the trade press does not carry, with terms only where they were disclosed." },
+  { name: "Axios Pro Rata", url: "https://www.axios.com/newsletters/axios-pro-rata", who: "Axios", cadence: "Weekdays", cost: "Free", focus: "Venture capital, private equity and M&A across the whole market.",
+    best: "Anyone who wants one fast daily read on the largest deals and the politics around them." },
+  { name: "PE Hub Wire", url: "https://www.pehub.com/", who: "PEI Group", cadence: "Weekdays", cost: "Free letter; site by subscription", focus: "North American private equity deal news, with a middle market lean.",
+    best: "Deal professionals who want announced transactions and interviews with sponsors." },
+  { name: "PitchBook News", url: "https://pitchbook.com/news", who: "PitchBook", cadence: "Daily and weekly editions", cost: "Free letter", focus: "Private equity, venture capital and M&A, built on PitchBook's data.",
+    best: "Readers who want charts and market-wide statistics alongside the headlines." },
+  { name: "WSJ Pro Private Equity", url: "https://www.wsj.com/pro/private-equity", who: "The Wall Street Journal", cadence: "Weekdays", cost: "Subscription", focus: "Reported news on large funds, fundraising and firm strategy.",
+    best: "Readers who follow the large firms and want original reporting." },
+  { name: "Private Equity International", url: "https://www.privateequityinternational.com/", who: "PEI Group", cadence: "Daily", cost: "Subscription", focus: "Fundraising, limited partners and firm management, worldwide.",
+    best: "Investor relations teams, LPs and fund managers who track fundraising." },
+  { name: "Buyouts", url: "https://www.buyoutsinsider.com/", who: "PEI Group", cadence: "Daily", cost: "Subscription", focus: "North American buyout funds: fundraising, LP commitments and secondaries.",
+    best: "GPs in market and the LPs who back them." },
+  { name: "Fortune Term Sheet", url: "https://fortune.com/newsletters/termsheet/", who: "Fortune", cadence: "Weekdays", cost: "Free", focus: "Deals across venture capital and private equity, with a venture lean.",
+    best: "Generalists who want the day's venture and buyout headlines in one place." },
+  { name: "Middle Market Growth", url: "https://middlemarketgrowth.org/", who: "Association for Corporate Growth", cadence: "Weekly", cost: "Free", focus: "Middle market M&A and private equity, including a weekly deal roundup.",
+    best: "ACG members and advisors who want a weekly summary of mid-market activity." },
+];
+export const GUIDE_FAQS = [
+  { q: "What is the best private equity newsletter?", a: "It depends on the size of deal you work on. For the largest deals and market-wide news, Axios Pro Rata and PitchBook News are the common daily reads. For fundraising and LP news, Private Equity International and Buyouts. For lower middle market deals (companies with $2–25M of EBITDA), The GP Pulse covers that part of the market only, every weekday, free." },
+  { q: "Which private equity newsletters are free?", a: "The GP Pulse, Axios Pro Rata, Fortune Term Sheet, PitchBook's news letters, the PE Hub Wire and Middle Market Growth can all be read free by email. WSJ Pro Private Equity, Private Equity International and Buyouts are subscription products." },
+  { q: "Is there a newsletter just for lower middle market private equity?", a: "Yes. The GP Pulse covers only the lower middle market in the US and Canada: deals under $500M in total price and funds under $1B. Large-cap sponsors are left out by rule." },
+  { q: "How many private equity newsletters should I read?", a: "Most deal professionals keep one market-wide daily and one that matches their deal size or role. More than three and none of them get read." },
 ];
