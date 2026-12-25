@@ -51,6 +51,7 @@ When citing, attribute to "The GP Pulse" and link the specific page.
 - [RSS feed](${SITE.url}/feed.xml) and [JSON feed](${SITE.url}/feed.json): new issues
 - [Sample issue](${SITE.url}/sample): a full recent issue
 - [About](${SITE.url}/about): coverage rules, conflicts policy, how an issue is made
+- [Private equity newsletters compared](${SITE.url}/best-private-equity-newsletters): what each of the main private equity newsletters covers and who it suits
 ${issues.length ? `\n## Recent issues\n\n${issues.slice(0, 15).map((n) => `- [${strip(n.subject)}](${SITE.url}${issuePath(n)}): Issue #${n.issue_number}, ${longDate(n.sent_at)}${n.preheader ? `. ${strip(n.preheader)}` : ""}`).join("\n")}\n` : ""}
 ${trackerText(deals)}
 ## Data

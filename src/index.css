@@ -30,6 +30,8 @@ All colors MUST be HSL.
     --accent: 0 0% 90%;
     --accent-foreground: 0 0% 0%;
     --accent-ink: 155 71% 21%;
+    /* The pale green of ledger paper: the tape and the hover on a tracker row. */
+    --ledger: 138 22% 93%;
 
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 98%;
@@ -117,6 +119,7 @@ All colors MUST be HSL.
     --accent: 0 0% 15%;
     --accent-foreground: 0 0% 100%;
     --accent-ink: 155 45% 55%;
+    --ledger: 150 12% 14%;
 
     --destructive: 0 62% 30%;
     --destructive-foreground: 0 0% 100%;
@@ -158,4 +161,18 @@ All colors MUST be HSL.
   body {
     @apply bg-background text-foreground;
   }
+}
+
+/* The deal tape on the landing page. Two copies of the list sit side by side and the pair slides
+   left by exactly one copy, so the loop has no seam. */
+@layer components {
+  .tape-run { animation: tape 90s linear infinite; }
+  .tape:hover .tape-run, .tape:focus-within .tape-run { animation-play-state: paused; }
+  @keyframes tape { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+  @media (prefers-reduced-motion: reduce) {
+    .tape-run { animation: none; }
+    .tape-track { overflow-x: auto; }
+    .tape-run[aria-hidden="true"] { display: none; }
+  }
+  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid hsl(var(--accent-ink)); outline-offset: 2px; }
 }

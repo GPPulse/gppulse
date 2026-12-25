@@ -363,7 +363,7 @@ export async function stageStories(supabase: SupabaseClient, issue: Issue, desk:
   // A deal that already has a story from an earlier issue keeps it.
   type Saved = { deal_id: string; newsletter_id: string | null; headline: string; brief: string | null };
   const { data: have, error: readErr } = await supabase.from("deal_stories").select("deal_id, newsletter_id, headline, brief").in("deal_id", jobs.map((j) => j.row.id));
-  if (readErr) { notes.push(`Stories are not set up (${readErr.message.slice(0, 100)}); apply migration 20261224210000_deal_stories.sql.`); return {}; }
+  if (readErr) { notes.push(`Stories are not set up (${readErr.message.slice(0, 100)}); apply migration 20261224213000_deal_stories.sql.`); return {}; }
   const earlier = new Map(((have ?? []) as Saved[]).filter((s) => s.newsletter_id && s.newsletter_id !== issue.id).map((s) => [s.deal_id, s]));
 
   const today = new Date().toLocaleDateString("en-US", { timeZone: "America/Chicago", month: "long", day: "numeric", year: "numeric" });

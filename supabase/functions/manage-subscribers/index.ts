@@ -23,10 +23,33 @@ const MILESTONES = [
   { threshold: 50, label: "Founding Member", reward: "Permanent founding-member credit + first look at new products" },
 ];
 
-const genCode = () => Array.from({ length: 8 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)]).join("");
+// Referral codes come from the system's random source, not Math.random, so they cannot be predicted.
+const genCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
 const genToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16))).map((b) => b.toString(16).padStart(2, "0")).join("");
 const validEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 const FREEMAIL = ["gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "icloud.com", "aol.com"];
+
+// ---- Abuse limits on the public actions.
+// The caller's address is hashed with the day before it is stored, and old rows are cleared, so the
+// table never holds an IP. Cloudflare's header is used first because a caller cannot set it.
+const callerIp = (req: Request) => (req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "").trim() || "unknown";
+async function callerKey(req: Request): Promise<string> {
+  const day = new Date().toISOString().slice(0, 10);
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${day}|${callerIp(req)}|${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.slice(-16) ?? ""}`));
+  return Array.from(new Uint8Array(bytes).slice(0, 12)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+/** True when this caller is still under `max` hits per `seconds` for `bucket`. If the counter cannot be reached, the request is let through. */
+// deno-lint-ignore no-explicit-any
+async function underLimit(supabase: SupabaseClient<any, any, any>, bucket: string, key: string, seconds: number, max: number): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.rpc("rate_hit", { p_bucket: bucket, p_key: key, p_window_seconds: seconds, p_max: max });
+    if (error) { console.error("rate_hit", error.message); return true; }
+    return data !== false;
+  } catch (e) { console.error("rate_hit", e); return true; }
+}
+const tooMany = () => json({ error: "Too many requests from this network. Try again in a little while, or email subscribe@in.thegppulse.com." }, 429);
+/** A value that is safe as the first thing in a spreadsheet cell: a leading = + - @ would run as a formula. */
+export const csvCell = (v: unknown) => { const t = String(v ?? ""); return `"${(/^[=+\-@\t\r]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`; };
 
 function cfg() {
   const siteUrl = (CONFIG.siteUrl);
@@ -82,40 +105,55 @@ serve(async (req: Request): Promise<Response> => {
     const action: string = body.action ?? url.searchParams.get("action") ?? "list";
 
     // ------------------------------------------------------------------ public
+    // Our own functions (subscribe-by-email) and signed-in staff are not rate limited.
+    const internal = isInternalCall(req);
+    const PUBLIC_LIMITS: Record<string, [number, number]> = {
+      add: [3600, 8], "submit-tip": [3600, 6], "ad-inquiry": [3600, 4], "referral-dashboard": [600, 30],
+      "unsubscribe-token": [600, 30], "get-preferences": [600, 40], "update-preferences": [600, 40], vote: [600, 30],
+    };
+    const limit = PUBLIC_LIMITS[action];
+    if (limit && !internal && !(await underLimit(supabase, action, await callerKey(req), limit[0], limit[1]))) return tooMany();
+
     if (action === "referral-dashboard") {
-      const code = body.code ?? url.searchParams.get("code");
-      if (!code) return json({ error: "Referral code is required" }, 400);
+      const code = String(body.code ?? url.searchParams.get("code") ?? "").trim();
+      if (!/^[A-Za-z0-9_-]{4,40}$/.test(code)) return json({ error: "Referral code is required" }, 400);
       const { data: sub } = await supabase.from("subscribers").select("id, email, first_name, referral_code").eq("referral_code", code).maybeSingle();
       if (!sub) return json({ error: "Referral code not found" }, 404);
       const { data: referrals } = await supabase.from("referrals").select("id, created_at").eq("referrer_id", sub.id).order("created_at", { ascending: false });
       const count = referrals?.length ?? 0;
       const [local, domain] = sub.email.split("@");
       return json({
-        referral_code: sub.referral_code, masked_email: `${local.slice(0, 2)}***@${domain}`, first_name: sub.first_name,
+        referral_code: sub.referral_code, masked_email: `${local.slice(0, 1)}***@${domain.slice(0, 1)}***`, first_name: sub.first_name,
         referral_count: count, recent_referrals: (referrals ?? []).slice(0, 5).map((r) => ({ date: r.created_at })),
         earned_milestones: MILESTONES.filter((m) => count >= m.threshold), next_milestone: MILESTONES.find((m) => count < m.threshold) ?? null, milestones: MILESTONES,
       });
     }
 
     if (action === "add") {
-      const email = String(body.email ?? "").toLowerCase().trim();
+      const email = String(body.email ?? "").toLowerCase().trim().slice(0, 254);
       if (!validEmail(email)) return json({ error: "Enter a valid email address" }, 400);
+      // A field people never see. A script that fills every field gets a polite answer and nothing is saved.
+      if (String(body.company_site ?? "").trim()) return json({ message: "Subscriber added", subscriber: {} }, 201);
       const first_name = body.first_name ? String(body.first_name).trim().slice(0, 80) : null;
       const company = body.company ? String(body.company).trim().slice(0, 120) : null;
       const role = ROLES.includes(body.role) ? body.role : null;
       const source = body.source ? String(body.source).slice(0, 60) : "web";
-      const refCode = body.referral_code ? String(body.referral_code).trim() : null;
+      const refCode = body.referral_code && /^[A-Za-z0-9_-]{4,40}$/.test(String(body.referral_code).trim()) ? String(body.referral_code).trim() : null;
       const domain = email.split("@")[1];
       const firm_type = FREEMAIL.includes(domain) ? "personal" : "firm";
 
       const { data: existing } = await supabase.from("subscribers").select("id, status, referral_code, unsubscribe_token").eq("email", email).maybeSingle();
       if (existing) {
-        if (existing.status === "active") return json({ message: "Subscriber already exists", subscriber: { referral_code: existing.referral_code } }, 200);
+        // The public answer is the same whether or not the address was already on the list, and carries
+        // nothing of the existing subscriber's: otherwise anyone could test who reads the letter, or
+        // pick up another reader's referral code and settings link by typing their address.
+        if (existing.status === "active") return json(internal ? { message: "Subscriber already exists", subscriber: {} } : { message: "Subscriber added", subscriber: {} }, 200);
         const { data, error } = await supabase.from("subscribers").update({ status: "active", unsubscribed_at: null, first_name: first_name ?? undefined, company: company ?? undefined, role: role ?? undefined }).eq("id", existing.id).select("id, email, first_name, referral_code, unsubscribe_token").single();
         if (error) throw error;
         // Someone who signs up by email sees no page, so the welcome is their only confirmation.
-        if (source === "email") sendWelcome(data, supabase);
-        return json({ message: "Subscriber reactivated", subscriber: { referral_code: data.referral_code, prefs_token: data.unsubscribe_token } });
+        // Coming back always gets the welcome: it is the returning reader's notice that the address was re-added.
+        sendWelcome(data, supabase);
+        return json(internal ? { message: "Subscriber reactivated", subscriber: {} } : { message: "Subscriber added", subscriber: {} });
       }
 
       const { data, error } = await supabase.from("subscribers").insert({
@@ -193,6 +231,7 @@ serve(async (req: Request): Promise<Response> => {
     if (action === "submit-tip") {
       const email = String(body.email ?? "").toLowerCase().trim();
       if (!validEmail(email)) return json({ error: "Enter a valid email so we can follow up" }, 400);
+      if (String(body.company_site ?? "").trim()) return json({ message: "Got it. An editor reads every one before anything runs." }, 201);
       const kind = ["on_the_market", "overheard", "reader_question", "job", "event"].includes(body.kind) ? body.kind : "on_the_market";
       const headline = String(body.headline ?? "").trim().slice(0, 160);
       const detail = String(body.body ?? "").trim().slice(0, 1200);
@@ -201,7 +240,7 @@ serve(async (req: Request): Promise<Response> => {
       const { count } = await supabase.from("editor_items").select("id", { count: "exact", head: true }).eq("submitted_by_email", email).gte("created_at", dayAgo);
       if ((count ?? 0) >= 5) return json({ error: "That's plenty for one day — thank you. Reply to an issue if it's urgent." }, 429);
       const { error } = await supabase.from("editor_items").insert({
-        kind, headline, body: detail || null, url: body.url ? String(body.url).trim().slice(0, 500) : null,
+        kind, headline, body: detail || null, url: body.url && /^https?:\/\//i.test(String(body.url).trim()) ? String(body.url).trim().slice(0, 500) : null,
         attribution: body.attribution ? String(body.attribution).trim().slice(0, 120) : null,
         attribution_ok: Boolean(body.attribution_ok), status: "submitted",
         submitted_by_email: email, submitted_by_role: ROLES.includes(body.role) ? body.role : null,
@@ -257,8 +296,9 @@ serve(async (req: Request): Promise<Response> => {
       case "list": {
         const status = body.status ?? url.searchParams.get("status") ?? "all";
         const page = Number(body.page ?? url.searchParams.get("page") ?? 1);
-        const perPage = Number(body.per_page ?? url.searchParams.get("per_page") ?? 50);
-        const search = String(body.search ?? url.searchParams.get("search") ?? "");
+        const perPage = Math.min(500, Math.max(1, Number(body.per_page ?? url.searchParams.get("per_page") ?? 50) || 50));
+        // Only plain characters reach the filter: commas, brackets and dots would be read as filter syntax.
+        const search = String(body.search ?? url.searchParams.get("search") ?? "").replace(/[^\p{L}\p{N}@._+ -]/gu, "").slice(0, 80);
         let q = supabase.from("subscribers").select("id, email, first_name, company, role, firm_type, source, status, subscribed_at, unsubscribed_at, referral_code, open_count, click_count, last_opened_at", { count: "exact" });
         if (status !== "all") q = q.eq("status", status);
         if (search) q = q.or(`email.ilike.%${search}%,first_name.ilike.%${search}%,company.ilike.%${search}%`);
@@ -309,7 +349,7 @@ serve(async (req: Request): Promise<Response> => {
         const { data, error } = await supabase.from("subscribers").select("email, first_name, company, role, firm_type, source, status, subscribed_at, unsubscribed_at, referral_code, open_count, click_count").order("subscribed_at", { ascending: false });
         if (error) throw error;
         const headers = ["email", "first_name", "company", "role", "firm_type", "source", "status", "subscribed_at", "unsubscribed_at", "referral_code", "open_count", "click_count"];
-        const csv = [headers.join(","), ...(data ?? []).map((row) => headers.map((h) => `"${String((row as Record<string, unknown>)[h] ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
+        const csv = [headers.join(","), ...(data ?? []).map((row) => headers.map((h) => csvCell((row as Record<string, unknown>)[h])).join(","))].join("\n");
         return new Response(csv, { headers: { ...corsHeaders, "Content-Type": "text/csv", "Content-Disposition": `attachment; filename="gp-pulse-subscribers-${new Date().toISOString().slice(0, 10)}.csv"` } });
       }
       case "resend-welcome": {
@@ -323,6 +363,7 @@ serve(async (req: Request): Promise<Response> => {
     }
   } catch (error) {
     console.error("manage-subscribers", error);
-    return json({ error: String(error) }, 500);
+    // The detail stays in the function log; callers are not shown database or provider errors.
+    return json({ error: "Something went wrong on our side. Try again in a minute." }, 500);
   }
 });

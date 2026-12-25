@@ -22,7 +22,10 @@ async function verifySvix(req: Request, rawBody: string, secret: string): Promis
   const expected = btoa(String.fromCharCode(...new Uint8Array(signed)));
   return sigHeader.split(" ").some((part) => {
     const [, sig] = part.split(",");
-    return sig === expected;
+    if (!sig || sig.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < sig.length; i++) diff |= sig.charCodeAt(i) ^ expected.charCodeAt(i);
+    return diff === 0;
   });
 }
 

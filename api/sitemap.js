@@ -5,7 +5,7 @@
 import { cleanDeals, isFirmName, ISSUE_LIST, issuePath, rankSponsors, sb, SITE, sponsorSlug } from "./_lib/core.js";
 import { trackerEntries } from "./_lib/tracker.js";
 
-const PAGES = [["/", "daily", "1.0"], ["/archive", "daily", "0.9"], ["/deals", "daily", "0.9"], ["/deals/roundups", "daily", "0.8"], ["/sponsors", "daily", "0.8"], ["/comps", "daily", "0.8"], ["/pricing", "weekly", "0.8"], ["/funds", "daily", "0.8"], ["/people-moves", "daily", "0.7"], ["/deal-stats", "weekly", "0.6"], ["/about", "monthly", "0.6"], ["/tip", "monthly", "0.4"], ["/advertise", "monthly", "0.5"], ["/referrals", "monthly", "0.3"], ["/privacy", "yearly", "0.2"]];
+const PAGES = [["/", "daily", "1.0"], ["/archive", "daily", "0.9"], ["/best-private-equity-newsletters", "monthly", "0.9"], ["/deals", "daily", "0.9"], ["/deals/roundups", "daily", "0.8"], ["/sponsors", "daily", "0.8"], ["/comps", "daily", "0.8"], ["/pricing", "weekly", "0.8"], ["/funds", "daily", "0.8"], ["/people-moves", "daily", "0.7"], ["/deal-stats", "weekly", "0.6"], ["/about", "monthly", "0.6"], ["/tip", "monthly", "0.4"], ["/advertise", "monthly", "0.5"], ["/referrals", "monthly", "0.3"], ["/privacy", "yearly", "0.2"]];
 export const PARTS = ["pages", "issues", "sponsors", "deals"];
 const x = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const day = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v ?? "")) ? String(v).slice(0, 10) : null);
