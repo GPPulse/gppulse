@@ -9,14 +9,17 @@ import {
 } from "../_shared/desk.ts";
 import { sponsorStem } from "../_shared/intel.ts";
 import { lintIssue, tidy } from "../_shared/lint.ts";
+import { aboutDeal, checkStory, type Story, storyFeedback, storyPath, type StoryRef, storySystem, wordCount } from "../_shared/stories.ts";
 
 // The model calls, held on one object so a test can stand in for them.
 export const ai = { chat, research, configured: aiConfigured };
 
-export type Stage = "report" | "write" | "edit" | "headline";
-export const STAGES: Stage[] = ["report", "write", "edit", "headline"];
+export type Stage = "report" | "write" | "stories" | "edit" | "headline";
+export const STAGES: Stage[] = ["report", "write", "stories", "edit", "headline"];
 export type RadarTake = RadarItem & { take?: string };
 export interface Packet { key: string; label: string; printed: string; page: string | null; facts: ResearchFact[]; history: string[] }
+// How many deals are reported out. Every one of them can carry a story, so this is also the most stories an issue has.
+export const REPORTED = { daily: 6, weekly: 7 };
 interface Note { stage: Stage; at: string; what: string }
 export interface DeskRow { newsletter_id: string; before: unknown; packets: Packet[]; notes: Note[]; headline: unknown; stages: Record<string, string> }
 export interface Issue { id: string; subject: string; preheader: string | null; issue_number: number; edition: string | null; content: NewsletterContentV2 }
@@ -87,16 +90,28 @@ Write up to 10 facts, one sentence per line. Each sentence names its subject in 
       ? supabase.from("deals").select("target, platform, deal_type, sector, announced_on, summary").eq("hidden", false).ilike("sponsor", `%${stem.replace(/[%_]/g, "")}%`).order("announced_on", { ascending: false }).limit(8)
       : Promise.resolve({ data: [] }),
   ]);
+  // No announcement at the stored address (a news aggregator's link, a site that refuses us): the
+  // research often cites the announcement itself. Read it if it is about this deal. Wires first.
+  let text = page;
+  if (!text && c.target && facts.length) {
+    const wire = (u: string) => (/prnewswire|businesswire|globenewswire|newswire\.ca|accesswire|einpresswire/i.test(u) ? 0 : 1);
+    const urls = [...new Set(facts.flatMap((f) => f.urls))].sort((a, b) => wire(a) - wire(b)).slice(0, 3);
+    for (const u of urls) {
+      if (timeLeft() < 25_000) break;
+      const t = await fetchPage(u);
+      if (t && aboutDeal(t, c.target)) { text = t; break; }
+    }
+  }
   type H = { target: string; platform: string | null; deal_type: string; sector: string | null; announced_on: string; summary: string | null };
   const history = ((hist.data ?? []) as H[])
     .filter((h) => !c.key.includes(h.target.toLowerCase()))
     .map((h) => `${h.announced_on}: ${h.deal_type}${h.platform ? ` for ${h.platform}` : ""}, ${h.target}${h.sector ? ` (${h.sector})` : ""}. ${h.summary ?? ""}`.trim());
-  return { key: c.key, label: c.label, printed: c.printed, page, facts, history };
+  return { key: c.key, label: c.label, printed: c.printed, page: text, facts, history };
 }
 
 export async function stageReport(supabase: SupabaseClient, issue: Issue, _desk: DeskRow, notes: string[]) {
   const c = issue.content;
-  const picks = pickForReporting(c.deal_tracker ?? [], c.below_radar ?? [], c.edition === "weekly" ? 5 : 4);
+  const picks = pickForReporting(c.deal_tracker ?? [], c.below_radar ?? [], c.edition === "weekly" ? REPORTED.weekly : REPORTED.daily);
   if (!picks.length) { notes.push("No deals to report on."); return { packets: [] as Packet[] }; }
   const withSearch = ai.configured() && (Deno.env.get("DESK_WEB_RESEARCH") ?? "on").toLowerCase() !== "off";
   const packets = await Promise.all(picks.map((p) => buildPacket(supabase, p, withSearch)));
@@ -237,7 +252,8 @@ OUTPUT: JSON only.
     const leadDeal = deals.find((d) => dealKey(d) === w!.lead_key);
     if (leadDeal) { for (const d of deals) d.featured = d === leadDeal; leadDeal.editor_take = null; }
     const leadRadar = radar.find((r) => radarKey(r) === w!.lead_key);
-    if (leadRadar) delete leadRadar.take;
+    for (const r of radar) delete r.lead;
+    if (leadRadar) { delete leadRadar.take; leadRadar.lead = true; }
     notes.push(`New Lede: "${next.editors_note.headline}" (${words(w.paragraphs.join(" "))} words) on ${packets.find((p) => p.key === w!.lead_key)?.label ?? w.lead_key}.`);
   }
 
@@ -261,7 +277,125 @@ OUTPUT: JSON only.
 }
 
 // ---------------------------------------------------------------------------
-// Stage 3: edit
+// Stage 3: stories
+// ---------------------------------------------------------------------------
+// A full write-up of each reported deal, saved to deal_stories and shown on the deal's own page.
+// The issue keeps the address and a short version; the email prints that with a link. The Lede
+// and the takes are untouched. A deal whose story does not hold up to its packet gets none.
+
+interface TrackerRow { id: string; sponsor: string; target: string; duplicate_of: string | null }
+
+/** The tracker row a story hangs on: same company, same sponsor. Null when the deal is not in the tracker. */
+async function trackerRow(supabase: SupabaseClient, sponsor: string, target: string): Promise<TrackerRow | null> {
+  const cols = "id, sponsor, target, duplicate_of";
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const stem = sponsorStem(sponsor.split(/[;,/]/)[0]);
+  const fits = (r: TrackerRow) => same(r.sponsor, sponsor) || r.sponsor.toLowerCase().includes(stem) || sponsor.toLowerCase().includes(sponsorStem(r.sponsor.split(/[;,/]/)[0]));
+  const { data: exact } = await supabase.from("deals").select(cols).eq("hidden", false).eq("target", target).limit(5);
+  let row = ((exact ?? []) as TrackerRow[]).filter((r) => same(r.target, target)).find(fits) ?? null;
+  if (!row) {
+    // "RiverStreet assets" in the issue, "RiverStreet fiber business assets" in the tracker.
+    const head = target.replace(/[%_,()]/g, " ").trim().split(/\s+/)[0] ?? "";
+    if (head.length >= 5) {
+      const { data: near } = await supabase.from("deals").select(cols).eq("hidden", false).ilike("target", `${head}%`).order("created_at", { ascending: false }).limit(8);
+      row = ((near ?? []) as TrackerRow[]).filter((r) => r.target.toLowerCase().startsWith(head.toLowerCase())).find(fits) ?? null;
+    }
+  }
+  // A row folded into an earlier one: the page lives on the earlier one.
+  return row?.duplicate_of ? { ...row, id: row.duplicate_of } : row;
+}
+
+interface StoryJob { packet: Packet; deal?: DealRow; radar?: RadarTake; row: TrackerRow; path: string; quiet: boolean; lead: boolean }
+
+async function writeStory(job: StoryJob, today: string, notes: string[]): Promise<Story | null> {
+  const p = job.packet;
+  const material = { material: `${packetMaterial(p)} ${today}`, page: p.page, quiet: job.quiet };
+  const system = storySystem({ quiet: job.quiet, lead: job.lead });
+  const user = `TODAY IS ${today}. Give dates as dates ("Dec. 18"). Never "today", "this week", "recently" or a day of the week.\n\n${packetText(p).replace("ALREADY PRINTED ON THE ITEM (do not repeat it):", "THE DEAL AS LOGGED:")}`;
+  const attempt = async (feedback?: string) => {
+    const ms = Math.min(70_000, timeLeft() - 8_000);
+    const text = await within(ms, ai.chat("", system, feedback ? `${user}\n\nYOUR FIRST DRAFT WAS SENT BACK BY THE DESK:\n${feedback}` : user, { tier: "editorial", maxTokens: 2400, timeoutMs: ms }));
+    return parseJSON<Partial<Story>>(text);
+  };
+  try {
+    const first = await attempt();
+    let check = checkStory(first, material);
+    const back = storyFeedback(first, check);
+    // One rewrite, and only when there is time for it and something to fix.
+    if (back.length && timeLeft() > 55_000) {
+      const second = await attempt(back.map((b) => `- ${b}`).join("\n")).catch(() => null);
+      const again = checkStory(second, material);
+      if (again.story && (!check.story || again.removed.length <= check.removed.length)) check = again;
+    }
+    for (const r of check.removed.slice(0, 4)) notes.push(`${p.label}: cut "${r.text.slice(0, 90)}" (${r.why}).`);
+    if (!check.story) { notes.push(`No story on ${p.label}: ${check.refused}.`); return null; }
+    return check.story;
+  } catch (e) {
+    notes.push(`No story on ${p.label}: the writing call failed (${String(e).slice(0, 100)}).`);
+    return null;
+  }
+}
+
+export async function stageStories(supabase: SupabaseClient, issue: Issue, desk: DeskRow, notes: string[]) {
+  const c = issue.content;
+  if ((Deno.env.get("DESK_STORIES") ?? "on").toLowerCase() === "off") { notes.push("Stories are off (DESK_STORIES=off)."); return {}; }
+  if (!ai.configured()) { notes.push("No model configured; no stories."); return {}; }
+  // A story is written only on a deal read at the source tonight.
+  const packets = (desk.packets ?? []).filter(readAtSource);
+  if (!packets.length) { notes.push("No reporting to write stories from."); return {}; }
+
+  const deals = (c.deal_tracker ?? []).map((d) => ({ ...d }));
+  const radar = (c.below_radar ?? []).map((r) => ({ ...r })) as RadarTake[];
+  const jobs: StoryJob[] = [];
+  for (const packet of packets) {
+    const deal = deals.find((d) => dealKey(d) === packet.key);
+    const item = deal ? undefined : radar.find((r) => radarKey(r) === packet.key);
+    const who = deal ?? item?.deal;
+    if (!who) { notes.push(`No story on ${packet.label}: the item does not name its deal.`); continue; }
+    const row = await trackerRow(supabase, who.sponsor, who.target).catch(() => null);
+    const path = row ? storyPath(row) : null;
+    if (!row || !path) { notes.push(`No story on ${packet.label}: it has no page in the tracker.`); continue; }
+    if (jobs.some((j) => j.row.id === row.id)) continue;
+    jobs.push({ packet, deal, radar: item, row, path, quiet: Boolean(item) || Boolean(deal?.below_radar), lead: Boolean(deal?.featured) });
+  }
+  if (!jobs.length) return {};
+
+  // A deal that already has a story from an earlier issue keeps it.
+  type Saved = { deal_id: string; newsletter_id: string | null; headline: string; brief: string | null };
+  const { data: have, error: readErr } = await supabase.from("deal_stories").select("deal_id, newsletter_id, headline, brief").in("deal_id", jobs.map((j) => j.row.id));
+  if (readErr) { notes.push(`Stories are not set up (${readErr.message.slice(0, 100)}); apply migration 20261224210000_deal_stories.sql.`); return {}; }
+  const earlier = new Map(((have ?? []) as Saved[]).filter((s) => s.newsletter_id && s.newsletter_id !== issue.id).map((s) => [s.deal_id, s]));
+
+  const today = new Date().toLocaleDateString("en-US", { timeZone: "America/Chicago", month: "long", day: "numeric", year: "numeric" });
+  const written = await Promise.all(jobs.map(async (job) => {
+    const old = earlier.get(job.row.id);
+    if (old?.brief) return { job, ref: { id: job.row.id, path: job.path, headline: old.headline, brief: old.brief } as StoryRef, story: null as Story | null };
+    const story = await writeStory(job, today, notes);
+    return { job, story, ref: story ? { id: job.row.id, path: job.path, headline: story.headline, brief: story.brief } as StoryRef : null };
+  }));
+
+  const rows = written.filter((w) => w.story).map((w) => ({
+    deal_id: w.job.row.id, newsletter_id: issue.id, headline: w.story!.headline, dek: w.story!.dek, body: w.story!.paragraphs, brief: w.story!.brief,
+    words: wordCount(w.story!.paragraphs.join(" ")), updated_at: new Date().toISOString(),
+  }));
+  if (rows.length) {
+    const { error } = await supabase.from("deal_stories").upsert(rows, { onConflict: "deal_id" });
+    if (error) { notes.push(`Stories were written but not saved (${error.message.slice(0, 100)}); the issue runs without them.`); return {}; }
+  }
+  let linked = 0;
+  for (const w of written) {
+    if (!w.ref) continue;
+    if (w.job.deal) w.job.deal.story = w.ref;
+    if (w.job.radar) w.job.radar.story = w.ref;
+    linked++;
+    notes.push(w.story ? `Story on ${w.job.packet.label}: "${w.ref.headline}" (${wordCount(w.story.paragraphs.join(" "))} words) at ${w.ref.path}.` : `${w.job.packet.label} keeps its earlier story at ${w.ref.path}.`);
+  }
+  if (!linked) return {};
+  return { content: { ...c, deal_tracker: deals, below_radar: radar } as NewsletterContentV2 };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 4: edit
 // ---------------------------------------------------------------------------
 export async function stageEdit(_supabase: SupabaseClient, issue: Issue, _desk: DeskRow, notes: string[]) {
   const c = issue.content;
@@ -373,7 +507,7 @@ OUTPUT: JSON only, one entry per item you change. Leave out items you keep as th
 }
 
 // ---------------------------------------------------------------------------
-// Stage 4: headline
+// Stage 5: headline
 // ---------------------------------------------------------------------------
 export async function stageHeadline(supabase: SupabaseClient, issue: Issue, _desk: DeskRow, notes: string[]) {
   const c = issue.content;

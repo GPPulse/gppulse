@@ -4,7 +4,7 @@
 // and the fund ledger as plain data. Every line is built from fields already in the issue;
 // when a field is missing the line is shorter, never padded.
 
-import { Article, DEAL_TYPE_LABEL, DealRow, FUND_STATUS_LABEL, FundRow, MarketQuote, NewsletterContentV2, RadarItem } from "./content.ts";
+import { Article, DEAL_TYPE_LABEL, DealRow, FUND_STATUS_LABEL, FundRow, MarketQuote, NewsletterContentV2, RadarItem, StoryRef } from "./content.ts";
 
 const clean = (s: string | null | undefined): string => (s ?? "").replace(/\s+/g, " ").trim();
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -302,8 +302,16 @@ export interface TopItem {
   /** Short facts under the line: type, state, price, multiple, Only here. */
   data: string[];
   hook: string | null;
+  /** The deal's full write-up on the site, when the desk wrote one: the email prints its short version and links to it. */
+  story: StoryRef | null;
   deal?: DealRow;
   scoop?: RadarItem;
+}
+
+/** A story reference that can be printed: it has an address on the site, a headline and a short version. */
+export function storyOf(x: { story?: StoryRef | null } | null | undefined): StoryRef | null {
+  const s = x?.story;
+  return s && /^\/deals\/[a-z0-9-]+$/.test(s.path ?? "") && clean(s.headline) && clean(s.brief) ? s : null;
 }
 
 export interface StripItem { sponsor: string; targets: string[] }
@@ -326,7 +334,7 @@ export const TOP_WEEKLY = 8;
 /**
  * What makes a deal worth a line of its own, in order: a price, a sponsor exit, a new platform
  * (or carve-out, growth, recap), a deal no one else carried. Add-ons rank on price or exclusivity
- * alone. Ties keep the issue's own order.
+ * alone. A deal the desk wrote up in full outranks one it did not. Ties keep the issue's own order.
  */
 export function dealScore(d: DealRow): number {
   let s = 0;
@@ -335,10 +343,15 @@ export function dealScore(d: DealRow): number {
   else if (d.deal_type !== "add-on" && d.deal_type !== "other") s += 2;
   if (d.below_radar || d.first_seen) s += 1;
   if (clean(d.editor_take)) s += 1;
+  if (storyOf(d)) s += 2;
   return s;
 }
 
 const SCOOP_SCORE = 3;
+/** Below-the-radar items that are deals. A signal whose "company" is a heading off a portfolio page ("X adds Other") is not one. */
+export const realScoops = (list: RadarItem[] | null | undefined): RadarItem[] =>
+  (list ?? []).filter((r) => r && clean(r.headline) && !(r.confirmed === false && NOT_A_COMPANY.test(clean(r.headline))));
+const NOT_A_COMPANY = /\badds (other|logistics|infrastructure|healthcare|health care|industrials?|services|business services|financial services|technology|software|consumer|energy|manufacturing|real estate|portfolio|companies|investments)\.?$/i;
 const short = (t: string) => clean(t.replace(/\s*\(.*?\)/g, ""));
 
 function stripOf(list: DealRow[]): StripItem[] {
@@ -356,7 +369,9 @@ function stripOf(list: DealRow[]): StripItem[] {
 
 export function compactDeals(c: Pick<NewsletterContentV2, "deal_tracker" | "below_radar" | "edition" | "editors_note">, cap?: number): CompactDeals {
   const deals = (c.deal_tracker ?? []).filter((d) => d && clean(d.sponsor) && clean(d.target));
-  const scoops = (c.below_radar ?? []).filter((r) => r && clean(r.headline));
+  // An item the Lede already tells is not run again in the list.
+  const told = Boolean(c.editors_note?.paragraphs?.length);
+  const scoops = realScoops(c.below_radar).filter((r) => !(told && r.lead));
   const n = cap ?? (c.edition === "weekly" ? TOP_WEEKLY : TOP_DAILY);
   const leadInLede = Boolean(c.editors_note?.paragraphs?.length) && deals.some((d) => d.featured);
   const pool = deals.filter((d) => !(leadInLede && d.featured));
@@ -370,12 +385,12 @@ export function compactDeals(c: Pick<NewsletterContentV2, "deal_tracker" | "belo
         order: i, kind: "deal", score: dealScore(d), deal: d,
         lead: `${who} ${e.verb}`, target: e.target, desc: e.desc, url: d.source_url ?? null,
         data: [e.type, clean(d.hq_state), ...priceLine(d), d.below_radar ? "Only here" : d.first_seen ? `First here ${shortDay(d.first_seen)}` : ""].filter(Boolean),
-        hook: hook(d.editor_take),
+        hook: hook(d.editor_take), story: storyOf(d),
       };
     }),
     // Scoops come before deals that score the same: they are the reporting no one else has.
     ...scoops.map((r, j): Ranked => ({
-      order: -1 - j, kind: "scoop", score: SCOOP_SCORE, scoop: r,
+      order: -1 - j, kind: "scoop", score: SCOOP_SCORE + (storyOf(r) ? 2 : 0), scoop: r, story: storyOf(r),
       lead: short(r.headline).replace(/\.$/, ""), target: null, desc: null, url: null,
       // The body's first line only when the headline is short enough to need it.
       data: ["Only here"], hook: hook((r as RadarItem & { take?: string }).take) ?? (short(r.headline).split(" ").length <= 12 ? hook(r.body) : null),
@@ -444,6 +459,32 @@ export function fundLedger(funds: FundRow[] | null | undefined): FundEntry[] {
       over: over > 0 ? `${over}% over target` : "",
     };
   });
+}
+
+/** How many funds the email prints. The site's fund page keeps every one. */
+export const EMAIL_FUNDS = 10;
+// Feeder, offshore and co-invest vehicles: filings a reader does not think of as a fund raise.
+const VEHICLE = /\b(offshore|feeder|blocker|parallel|aggregator|issuer|spv|spc|co-?invest(ment)?|series|sidecar|access|holdings?)\b|\bCF\b|,\s*I\.?$/i;
+
+/**
+ * The funds worth a line in the email, at most EMAIL_FUNDS, and how many were left for the site.
+ * Out: vehicles that are not a fund raise, funds over $1B (not this letter's market), and rows
+ * with no amount at all. Then closes before first closes before funds in market, largest first.
+ * The Dec 25 issue carried 110 fund rows, most of them raw filings; they filled 82,000 characters
+ * of the email and pushed it past the point where Gmail cuts a message off.
+ */
+export function emailFunds(funds: FundRow[] | null | undefined, cap = EMAIL_FUNDS): { shown: FundRow[]; more: number } {
+  const all = fundLedger(funds).map((x) => x.fund);
+  const size = (f: FundRow) => f.raised_millions ?? f.target_millions ?? 0;
+  const rank = (f: FundRow) => (f.status === "final_close" || f.status === "oversubscribed" ? 0 : f.status === "first_close" ? 1 : 2);
+  // One line per raise: the same close often arrives from three places under three names.
+  const seen = new Set<string>();
+  const fit = all.filter((f) => size(f) > 0 && size(f) < 1000 && !VEHICLE.test(`${clean(f.firm)} ${clean(f.fund_name)}`))
+    .filter((f) => { const k = `${clean(f.firm).toLowerCase()}|${size(f)}`; return seen.has(k) ? false : Boolean(seen.add(k)); });
+  // A list that fits is printed as it stands.
+  if (all.length <= cap) return { shown: all, more: 0 };
+  const shown = [...fit].sort((a, b) => rank(a) - rank(b) || size(b) - size(a)).slice(0, cap);
+  return { shown, more: all.length - shown.length };
 }
 
 export function fundSentence(f: FundRow): string {
@@ -530,7 +571,7 @@ export function peopleByFirm(items: Article[] | null | undefined): PeopleGroup[]
  */
 export function dealCountLine(c: Pick<NewsletterContentV2, "deal_tracker" | "below_radar" | "edition">): string {
   const deals = ledgerDeals(c.deal_tracker);
-  const scoops = (c.below_radar ?? []).filter((r) => r && clean(r.headline)).length;
+  const scoops = realScoops(c.below_radar).length;
   const n = deals.length;
   if (!n && !scoops) return "";
   const when = c.edition === "weekly" ? " this week" : c.edition === "special" ? "" : " today";
@@ -554,7 +595,7 @@ export function rundown(c: NewsletterContentV2): string[] {
   add(dealCountLine(c));
   const lead = deals.find((d) => d.featured) ?? deals[0];
   if (lead) add(dealSentence(lead));
-  const scoop = (c.below_radar ?? [])[0];
+  const scoop = realScoops(c.below_radar)[0];
   if (scoop?.headline) add(endStop(clean(scoop.headline)));
   const priced = deals.filter((d) => d !== lead && d.enterprise_value_millions).sort((a, b) => (b.enterprise_value_millions ?? 0) - (a.enterprise_value_millions ?? 0))[0];
   if (priced) add(dealSentence(priced));

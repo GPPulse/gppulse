@@ -24,7 +24,7 @@ on:
         description: "Rebuild even if a draft exists today (true/false)"
         default: "false"
       step:
-        description: "Run a single step instead (e.g. send-test, reprocess-form-d, match-form-d, scrape-rss, discover-sources, desk-report, desk-write, desk-edit, desk-headline)"
+        description: "Run a single step instead (e.g. send-test, reprocess-form-d, match-form-d, scrape-rss, discover-sources, desk-report, desk-write, desk-stories, desk-edit, desk-headline)"
         default: ""
       test_email:
         description: "For step=send-test: where to send the latest issue"
@@ -144,9 +144,9 @@ jobs:
           new_draft=false
           if jq -r '.step.message // ""' out.json | grep -q 'drafted' && ! jq -r '.step.message // ""' out.json | grep -q '"skipped":true'; then new_draft=true; fi
           # The writers' desk: report out the best deals, rewrite the Lede and takes from that reporting,
-          # cut what repeats, pick the subject line. Each stage is optional. If one fails the draft
+          # write a full story on each for its page on the site, cut what repeats, pick the subject line. Each stage is optional. If one fails the draft
           # as it stood still goes out, so none of them may fail the run.
-          for stage in desk-report desk-write desk-edit desk-headline; do ./step.sh "$stage" || echo "::warning::$stage did not finish; the draft stands as it was"; done
+          for stage in desk-report desk-write desk-stories desk-edit desk-headline; do ./step.sh "$stage" || echo "::warning::$stage did not finish; the draft stands as it was"; done
           # Editor's preview: when this run built a new draft (not "already exists"), email it to the
           # editor address after the desk has worked on it, so the draft is in the inbox the night before
           # it sends. send-test with no address goes to the editor (CONFIG.replyTo). Never blocks the build.

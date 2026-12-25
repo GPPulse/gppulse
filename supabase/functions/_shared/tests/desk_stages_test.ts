@@ -44,7 +44,7 @@ Deno.test("report: a packet per chosen deal, built from cited facts and the spon
   ai.research = (_s, user) => Promise.resolve((Object.entries(FACTS).find(([k]) => user.toLowerCase().includes(k.split("|")[1])) ?? ["", []])[1].map((text) => ({ text, urls: ["https://example.com/x"] })));
   const notes: string[] = [];
   const { packets } = await stageReport(db({ deals: [{ target: "Roof Co", platform: "FirstRidge Service Partners", deal_type: "add-on", sector: "Industrials", announced_on: "2026-11-20", summary: "FirstRidge acquired Roof Co of Kansas." }] }), issue(), desk(), notes);
-  eq(packets.length, 5, "five deals reported out for the Friday issue");
+  eq(packets.length, 7, "seven deals reported out for the Friday issue");
   ok(packets.some((p) => p.key === LEAD && p.facts.length === 3), "the first pass's featured deal is among them, with its facts");
   ok(packets.every((p) => p.page === null), "no source page without a source address");
   ok(packets[0].history[0].includes("Roof Co"), "the sponsor's earlier deals are in the packet");

@@ -95,11 +95,21 @@ const byDay = (a, b) => (dealDay(b) ?? "").localeCompare(dealDay(a) ?? "");
 
 /**
  * d: a row out of cleanDeals. ctx: { issues: sent issues that printed it, others: the sponsor's
- * other deals, proof: tracker counts for the signup box }.
+ * other deals, proof: tracker counts for the signup box, story: the desk's full write-up of the
+ * deal ({ headline, dek, body: [paragraphs], brief, created_at, updated_at }) when it has one }.
+ * With a story the page is an article: headline, dek, the story, then the facts. Without one it
+ * is the tracker's record of the deal, as before.
  */
 // Stored notes sometimes say where a deal turned up. A deal page never does: such a note is left off.
 const HOW = /tombstone|portfolio page|press release|our (file|archive)|found (on|via|it)|firm's (web)?site/i;
 const discreet = (t) => (t && !HOW.test(t) ? t : null);
+
+/** A story that can be printed: a headline and at least two paragraphs of text. */
+export function storyOf(s) {
+  if (!s || typeof s.headline !== "string" || !s.headline.trim()) return null;
+  const body = (Array.isArray(s.body) ? s.body : []).filter((p) => typeof p === "string" && p.trim());
+  return body.length >= 2 ? { ...s, headline: s.headline.trim(), body } : null;
+}
 
 export function dealPage(row, ctx = {}) {
   const d = { ...row, editor_take: discreet(row.editor_take), summary: row.summary && /tombstone|portfolio page/i.test(row.summary) ? null : row.summary };
@@ -132,13 +142,26 @@ export function dealPage(row, ctx = {}) {
   const others = (ctx.others ?? []).filter((x) => x.id !== d.id && dealPath(x)).slice(0, 8);
   const wk = day ? weekOf(day) : null;
   const d1 = `${head}${what ? `, ${what}` : ""}${stateName ? ` (${stateName})` : ""}. ${type}${d.date ? `, announced ${longDate(d.date)}` : ""}. Sponsor, sector and disclosed terms from The GP Pulse deal tracker.`;
-  const main = `<p class="k"><a href="/deals">Deal tracker</a> · ${esc(type)}</p>
+  const story = storyOf(ctx.story);
+  const storyDay = story ? String(story.created_at ?? "").slice(0, 10) || day : null;
+  // The story, with the signup box after its third paragraph when it runs longer than that.
+  const paras = story ? story.body.map((p) => `<p>${esc(p)}</p>`) : [];
+  const box = signupBox({ source: "deal", proof: ctx.proof, heading: story ? "Get stories like this one every weekday morning." : `Get deals like this one every weekday morning.` });
+  const article = story ? `<p class="k"><a href="/deals">Deals</a> · ${esc(type)}${d.sector && d.sector !== "Other" ? ` · ${esc(d.sector)}` : ""}</p>
+<h1>${esc(story.headline)}</h1>
+${story.dek ? `<p class="dek">${esc(story.dek)}</p>` : ""}
+<p class="m">The GP Pulse${storyDay ? ` · ${esc(longDate(storyDay))}` : ""}</p>
+<div class="st">${paras.length > 5 ? `${paras.slice(0, 3).join("")}${box}${paras.slice(3).join("")}` : `${paras.join("")}${box}`}</div>
+<h2>The deal at a glance</h2>
+<dl class="f">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
+  const record = `<p class="k"><a href="/deals">Deal tracker</a> · ${esc(type)}</p>
 <h1>${esc(head)}</h1>
 ${d.summary ? `<p>${esc(d.summary)}</p>` : ""}
 ${d.editor_take ? `<p><em>Our read:</em> ${esc(d.editor_take)}</p>` : ""}
 <dl class="f">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
 ${figs.length ? "" : `<p class="m">No enterprise value or multiple was disclosed. We do not estimate.</p>`}
-${signupBox({ source: "deal", proof: ctx.proof, heading: `Get deals like this one every weekday morning.` })}
+${box}`;
+  const main = `${story ? article : record}
 ${others.length ? `<h2>More from ${esc(buyerText(d))}</h2><ul>${others.map((x) => `<li>${dealLink(x, dealHeadline(x))} <span class="m">${esc(DEAL_TYPE[x.deal_type] ?? "Deal")}${x.date ? `, ${esc(shortDate(x.date))}` : ""}</span></li>`).join("")}</ul>` : ""}
 <h2>Related</h2>
 <ul>${[
@@ -147,18 +170,22 @@ ${others.length ? `<h2>More from ${esc(buyerText(d))}</h2><ul>${others.map((x) =
     statePath(d.hq_state) ? `<li><a href="${statePath(d.hq_state)}">Deals in ${esc(stateName)}</a></li>` : "",
     `<li><a href="/sponsors">Most active sponsors</a></li>`, `<li><a href="/deals">The full deal tracker</a></li>`,
   ].join("")}</ul>
-${forwardBlock(path, head)}`;
-  const published = day ? `${day}T12:00:00Z` : undefined;
+${forwardBlock(path, story ? story.headline : head)}`;
+  const published = storyDay ? `${storyDay}T12:00:00Z` : day ? `${day}T12:00:00Z` : undefined;
+  const modified = story?.updated_at ?? d.updated_at ?? published;
+  const title = story ? story.headline : head;
+  const blurb = story ? (story.dek || story.brief || story.body[0]) : (d.summary || d1);
   return {
-    path, static: true, type: "article", published, modified: d.updated_at ?? published,
-    title: `${head} | The GP Pulse`.length <= 70 ? `${head} | The GP Pulse` : head.slice(0, 70),
-    ogTitle: head, description: d1.slice(0, 300), main, proof: ctx.proof, source: "deal",
-    // A row with no summary is a line in a table, not a page worth a search result.
-    ...(d.summary ? {} : { robots: "noindex, follow" }),
+    path, static: true, type: "article", published, modified,
+    title: `${title} | The GP Pulse`.length <= 70 ? `${title} | The GP Pulse` : title.slice(0, 70),
+    ogTitle: title, description: (story ? blurb : d1).slice(0, 300), main, proof: ctx.proof, source: "deal",
+    // A row with no summary and no story is a line in a table, not a page worth a search result.
+    ...(d.summary || story ? {} : { robots: "noindex, follow" }),
     jsonld: [
       {
-        "@context": CTX, "@type": "NewsArticle", "@id": `${SITE.url}${path}#article`, mainEntityOfPage: `${SITE.url}${path}`, headline: head.slice(0, 110), description: (d.summary || d1).slice(0, 300), image: [SITE.image],
-        ...(published ? { datePublished: published, dateModified: d.updated_at ?? published } : {}),
+        "@context": CTX, "@type": "NewsArticle", "@id": `${SITE.url}${path}#article`, mainEntityOfPage: `${SITE.url}${path}`, headline: title.slice(0, 110), description: blurb.slice(0, 300), image: [SITE.image],
+        ...(story ? { articleBody: story.body.join("\n\n"), wordCount: story.body.join(" ").split(/\s+/).length } : {}),
+        ...(published ? { datePublished: published, dateModified: modified } : {}),
         author: [{ "@id": `${SITE.url}/#org`, "@type": "NewsMediaOrganization", name: SITE.name }], publisher: { "@id": `${SITE.url}/#org`, "@type": "NewsMediaOrganization", name: SITE.name, logo: { "@type": "ImageObject", url: SITE.image } },
         isAccessibleForFree: true, inLanguage: "en-US", articleSection: d.sector && d.sector !== "Other" ? d.sector : "Private equity",
         about: [...buyers(d).map((n) => ({ "@type": "Organization", name: n })), { "@type": "Organization", name: d.target, ...(stateName ? { address: { "@type": "PostalAddress", addressRegion: String(d.hq_state).toUpperCase() } } : {}) }],

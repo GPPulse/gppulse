@@ -148,7 +148,7 @@ async function archive() {
 function dealLine(d) {
   const figs = [d.enterprise_value_millions != null ? `EV ${fmtMillions(d.enterprise_value_millions)}` : "", d.ebitda_millions != null ? `EBITDA ${fmtMillions(d.ebitda_millions)}` : "", d.ev_ebitda_multiple != null ? `${fmtMultiple(d.ev_ebitda_multiple)} EV/EBITDA` : ""].filter(Boolean).join(", ");
   const meta = [DEAL_TYPE[d.deal_type] ?? "Deal", d.platform ? `platform: ${d.platform}` : "", d.sector, d.hq_state, figs, d.advisors ? `advisors: ${d.advisors}` : "", d.lender ? `lender: ${d.lender}` : ""].filter(Boolean).map(esc).join(" · ");
-  return `<li><strong>${esc(d.sponsor)}</strong> / ${link(d.source_url, d.target)} <span class="m">(${meta})</span>${d.summary ? `<br>${esc(d.summary)}` : ""}${d.editor_take ? `<br><em>Our read:</em> ${esc(d.editor_take)}` : ""}${d.featured && (d.file ?? []).length ? `<br><span class="m">Our file: ${d.file.map(esc).join("; ")}</span>` : ""}</li>`;
+  return `<li><strong>${esc(d.sponsor)}</strong> / ${link(d.source_url, d.target)} <span class="m">(${meta})</span>${d.story?.brief && /^\/deals\/[a-z0-9-]+$/.test(d.story.path ?? "") ? `<br>${esc(d.story.brief)} <a href="${d.story.path}">Read the full story</a>` : d.summary ? `<br>${esc(d.summary)}` : ""}${d.editor_take ? `<br><em>Our read:</em> ${esc(d.editor_take)}` : ""}${d.featured && (d.file ?? []).length ? `<br><span class="m">Our file: ${d.file.map(esc).join("; ")}</span>` : ""}</li>`;
 }
 function dealLedger(deals) {
   if (!deals.length) return "";
@@ -332,12 +332,25 @@ async function deal(slug) {
   const d = cleanDeals(rows.filter((x) => String(x.id).toLowerCase().startsWith(id)))[0];
   if (!d) return null;
   const q = (v) => encodeURIComponent(JSON.stringify({ deal_tracker: [{ target: v }] }));
-  const [issues, others, proof] = await Promise.all([
+  // The desk's full write-up, if the deal has one. It shows only when the issue it was written for
+  // went out still carrying it: a deal pulled from the draft before the send takes its story with it.
+  const ref = (list) => encodeURIComponent(JSON.stringify({ [list]: [{ story: { id: d.id } }] }));
+  const [issues, others, proof, stories] = await Promise.all([
     sb(`newsletters?select=id,slug,subject,issue_number,sent_at&status=eq.sent&content=cs.${q(d.target)}&order=sent_at.asc&limit=1`),
     sb(`${DEAL_COLS}&sponsor=eq.${encodeURIComponent(d.sponsor)}&limit=20`),
     loadProof(),
+    sb(`deal_stories?select=deal_id,newsletter_id,headline,dek,body,brief,created_at,updated_at&deal_id=eq.${d.id}&limit=1`),
   ]);
-  return dealPage(d, { issues: issues ?? [], others: cleanDeals(others ?? []), proof });
+  const printed = [...(issues ?? [])];
+  let story = (stories ?? [])[0] ?? null;
+  if (story?.newsletter_id) {
+    const nid = encodeURIComponent(story.newsletter_id);
+    const [inDeals, inRadar] = await Promise.all(["deal_tracker", "below_radar"].map((list) => sb(`newsletters?select=id,slug,issue_number,sent_at&id=eq.${nid}&status=eq.sent&content=cs.${ref(list)}&limit=1`)));
+    const ran = [...(inDeals ?? []), ...(inRadar ?? [])][0];
+    if (!ran) story = null;
+    else if (!printed.length) printed.push(ran);
+  } else story = null;
+  return dealPage(d, { issues: printed, others: cleanDeals(others ?? []), proof, story });
 }
 
 // The best recent issue, shown whole, for a visitor deciding whether to subscribe. Not indexed:

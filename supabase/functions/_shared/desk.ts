@@ -183,6 +183,8 @@ export interface Candidate {
   summary: string | null;
   source_url: string | null;
   sponsor: string | null;
+  /** The company being bought, when the item names it. Used to tell whether a page is about this deal. */
+  target?: string | null;
   /** What is already printed on the item. A take has to add to this. */
   printed: string;
   score: number;
@@ -210,14 +212,14 @@ export function pickForReporting(deals: DealRow[], radar: RadarItem[], n: number
     // The first pass's pick for most instructive deal, and a summary that already carries a figure.
     (d.featured ? 3 : 0) + (/\$\s?\d|\d[\d,]* (employees|locations|stores|sites|branches)/i.test(d.summary ?? "") ? 1 : 0) + Math.min(1, (d.summary?.length ?? 0) / 160);
   const fromDeals: Candidate[] = deals.map((d) => ({
-    key: dealKey(d), sponsor: d.sponsor, summary: d.summary, source_url: d.source_url, printed: printedOnDeal(d), score: score(d),
+    key: dealKey(d), sponsor: d.sponsor, target: d.target, summary: d.summary, source_url: d.source_url, printed: printedOnDeal(d), score: score(d),
     // Who is on which side is in the summary; on exits the tracker's "sponsor" is sometimes the seller.
     label: d.deal_type === "add-on" && d.platform ? `${d.platform} (${d.sponsor}) / ${d.target}` : `${d.sponsor} / ${d.target}`,
   }));
   const fromRadar: Candidate[] = radar
     .filter((r) => r.confirmed && r.found_via !== "SEC filing")
     .map((r) => ({
-      key: radarKey(r), sponsor: null, summary: r.body, source_url: r.source_url, printed: printedOnRadar(r), label: r.headline,
+      key: radarKey(r), sponsor: r.deal?.sponsor ?? null, target: r.deal?.target ?? null, summary: r.body, source_url: r.source_url, printed: printedOnRadar(r), label: r.headline,
       // Ours alone is the best material in the issue.
       score: 5 + Math.min(2, (r.file ?? []).length) + Math.min(1, (r.body?.length ?? 0) / 160),
     }));
@@ -235,7 +237,7 @@ export function pickForReporting(deals: DealRow[], radar: RadarItem[], n: number
 export function tierDeals<T extends DealRow>(deals: T[], maxFull: number, minForBriefs = 6): T[] {
   if (deals.length < minForBriefs) return deals.map((d) => ({ ...d, tier: "full" as const }));
   let takes = 0;
-  const tiered = deals.map((d) => {
+  const tiered: T[] = deals.map((d) => {
     if (d.featured) return { ...d, tier: "full" as const };
     if (d.editor_take && takes < maxFull) { takes++; return { ...d, tier: "full" as const }; }
     return { ...d, tier: "brief" as const, editor_take: null };

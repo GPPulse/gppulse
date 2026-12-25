@@ -524,7 +524,7 @@ serve(async (req: Request): Promise<Response> => {
     const radar: RadarItem[] = deals.filter((d) => d.below_radar).map((d) => ({
       headline: d.deal_type === "add-on" ? `${d.sponsor} ${verbOf(d)}` : `${d.sponsor} ${verbOf(d)} ${d.target}`,
       body: d.summary, found_via: FOUND_VIA_LABEL[(d.found_via ?? "news") as FoundVia] ?? "Found", source: d.source, source_url: d.source_url,
-      confirmed: true, file: d.file,
+      confirmed: true, file: d.file, deal: { sponsor: d.sponsor, target: d.target },
     }));
 
     // Unconfirmed signals: names that appeared on a sponsor's portfolio page with no announcement.
@@ -814,14 +814,18 @@ serve(async (req: Request): Promise<Response> => {
     // of every pace count.
     const publishedById = new Map(dealSource.map((a) => [a.id, a.published_at]));
     // Tracker rows are already stored; only deals read from articles are saved here.
-    const dealRows = deals.filter((d) => !deskDeals.has(d)).map(({ file: _file, first_seen: _fs, ...d }) => ({ ...d, announced_on: announcedOn(publishedById.get((d as DealRow & { article_id?: string }).article_id ?? ""), now).date }));
+    // A row that carries an id came out of the tracker (Friday reprints the week's rows): it is stored
+    // already. Mixed into this batch it made every new row's id null, and the whole save failed, so a
+    // Friday's new deals never reached the tracker (Dec 24: "null value in column id").
+    const dealRows = deals.filter((d) => !deskDeals.has(d) && !d.id).map(({ file: _file, first_seen: _fs, id: _id, ...d }) => ({ ...d, announced_on: announcedOn(publishedById.get((d as DealRow & { article_id?: string }).article_id ?? ""), now).date }));
     const saveDeals = async () => {
       if (!dealRows.length) return;
-      const { error } = await supabase.from("deals").upsert(dealRows, { onConflict: "sponsor,target", ignoreDuplicates: true });
+      const { error } = await supabase.from("deals").upsert(dealRows, { onConflict: "sponsor,target", ignoreDuplicates: true, defaultToNull: false });
       if (error) {
         console.warn("deals upsert (v2.1) failed, retrying with v2 columns:", error.message);
         const v2 = dealRows.map(({ platform: _p, seller_type: _s, hq_state: _h, found_via: _f, below_radar: _b, ...r }) => r);
-        await supabase.from("deals").upsert(v2, { onConflict: "sponsor,target", ignoreDuplicates: true });
+        const { error: again } = await supabase.from("deals").upsert(v2, { onConflict: "sponsor,target", ignoreDuplicates: true, defaultToNull: false });
+        if (again) console.error("deals not saved to the tracker:", again.message);
       }
     };
     await Promise.all([
