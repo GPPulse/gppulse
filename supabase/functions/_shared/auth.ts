@@ -38,14 +38,23 @@ export async function getStaff(req: Request, serviceClient: SupabaseClient): Pro
   return { userId: data.user.id, email: data.user.email ?? null };
 }
 
+/** Compares two secrets without stopping at the first difference, so timing says nothing about the value. */
+export function sameSecret(a: string, b: string): boolean {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
 /** Allows a server-to-server call that presents the service role key or a shared pipeline secret. */
 export function isInternalCall(req: Request): boolean {
   const authHeader = req.headers.get("Authorization") ?? "";
   const token = authHeader.replace(/^Bearer\s+/i, "").trim();
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const pipelineSecret = Deno.env.get("PIPELINE_SECRET");
-  if (serviceKey && token === serviceKey) return true;
-  if (pipelineSecret && req.headers.get("x-pipeline-secret") === pipelineSecret) return true;
+  if (serviceKey && token && sameSecret(token, serviceKey)) return true;
+  const offered = req.headers.get("x-pipeline-secret");
+  if (pipelineSecret && offered && sameSecret(offered, pipelineSecret)) return true;
   return false;
 }
 
