@@ -22,7 +22,7 @@ import {
 } from "./content.ts";
 import { compactDeals, dealGroups, emailFunds, fundLedger, LedgerEntry, LedgerGroup, peopleByFirm, priceLine, publisher, quoteCells, rundown, storyOf, StripItem, TopItem } from "./layout.ts";
 import { partnerLink } from "./partners.ts";
-import { mailLink } from "./links.ts";
+import { mailLink, tagSiteLinks } from "./links.ts";
 
 export const escapeHtml = (s: string | null | undefined): string =>
   (s ?? "")
@@ -435,7 +435,8 @@ export function renderIssueEmail(c: NewsletterContentV2, o: IssueEmailOptions): 
     if (html.length <= LIMIT) break;
   }
   tight = 0;
-  return html;
+  // The editor's draft keeps plain links; a subscriber's copy marks links to our own site.
+  return o.editorView ? html : tagSiteLinks(html, o.siteUrl, `issue-${o.issueNumber}`);
 }
 
 function build(c: NewsletterContentV2, o: IssueEmailOptions): string {

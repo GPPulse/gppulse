@@ -350,7 +350,9 @@ export function dealScore(d: DealRow): number {
 const SCOOP_SCORE = 3;
 /** Below-the-radar items that are deals. A signal whose "company" is a heading off a portfolio page ("X adds Other") is not one. */
 export const realScoops = (list: RadarItem[] | null | undefined): RadarItem[] =>
-  (list ?? []).filter((r) => r && clean(r.headline) && !(r.confirmed === false && NOT_A_COMPANY.test(clean(r.headline))));
+  (list ?? []).filter((r) => r && clean(r.headline) && !FILE_NAME.test(clean(r.headline)) && !(r.confirmed === false && NOT_A_COMPANY.test(clean(r.headline))));
+// A "company" that is the name of an image on a portfolio page ("Evergate logo.png").
+const FILE_NAME = /\b[\w-]+\.(png|jpe?g|svg|gif|webp|avif|ico|pdf)\b|\blogo\b\s*$/i;
 const NOT_A_COMPANY = /\badds (other|logistics|infrastructure|healthcare|health care|industrials?|services|business services|financial services|technology|software|consumer|energy|manufacturing|real estate|portfolio|companies|investments)\.?$/i;
 const short = (t: string) => clean(t.replace(/\s*\(.*?\)/g, ""));
 
@@ -511,6 +513,10 @@ const PUBLISHER_TAIL = /\s+[-–|]\s+(?:[A-Z0-9][\w.&']*\s?){1,4}$/;
 const PUBLISHER = /—|wire|news|journal|times|pulse|post|pe hub|professional|reuters|bloomberg|tracker/i;
 const ROUNDUP = /^\d+ more moves? today$/i;
 // The team-page watcher's own rows: "Promotion — Principal at Acme Capital, previously Vice President. ..."
+// A headline that never names the firm ("Private equity firm names new hire, promotions") gives the
+// reader nothing: there is no firm to print beside the move. Such a row is left out.
+const NO_NAME = /^(an?\s+|the\s+)?((local|regional|national|global|boutique|middle[- ]market|lower[- ]middle[- ]market|[a-z]+-based)\s+)*(private equity|pe|buyout|growth equity|venture capital|vc|investment|investment banking|asset management|wealth management|alternative asset|credit)?\s*(firm|company|group|shop|fund|investor|sponsor|manager|bank|lender)$/i;
+export const namesNoFirm = (firm: string | null | undefined): boolean => !!firm && NO_NAME.test(clean(firm));
 const WATCH = /^(Promotion|Hire|Departure)\s+—\s+(.+?) at (.+?)(?:, previously (.+?))?\.(?:\s|$)/;
 
 function headline(title: string, url: string | null): { firm: string | null; text: string; url: string | null } {
@@ -548,6 +554,7 @@ export function peopleByFirm(items: Article[] | null | undefined): PeopleGroup[]
     }
     rows.push(headline(title, a.source_url ?? null));
   }
+  for (let i = rows.length - 1; i >= 0; i--) if (namesNoFirm(rows[i].firm)) rows.splice(i, 1);
   const groups: PeopleGroup[] = [];
   const at = new Map<string, PeopleGroup>();
   for (const r of rows) {
@@ -606,7 +613,9 @@ export function rundown(c: NewsletterContentV2): string[] {
   if (people.length) {
     const firms = people.map((g) => g.firm).filter((f): f is string => !!f).slice(0, 3);
     const n = people.reduce((s, g) => s + g.moves.length, 0);
-    const at = firms.length > 1 ? `${firms.slice(0, -1).join(", ")} and ${firms[firms.length - 1]}` : firms[0];
+    // Name the firms only when every move has one; "2 moves at Acme" is wrong when one is elsewhere.
+    const all = people.every((g) => g.firm);
+    const at = !all ? "" : firms.length > 1 ? `${firms.slice(0, -1).join(", ")} and ${firms[firms.length - 1]}` : firms[0];
     add(`People: ${plural(n, "move")}${at ? ` at ${at}` : ""}.`);
   }
   const second = deals.find((d) => d !== lead && d !== priced);

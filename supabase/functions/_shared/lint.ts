@@ -128,3 +128,36 @@ export function tidy(t: string | null | undefined): string | null {
     .replace(/\s{2,}/g, " ")
     .trim();
 }
+
+// ---------------------------------------------------------------------------
+// Copy that arrives from the classifier or the sign-off writer and prints as written. These are
+// applied when the issue is assembled; none of them holds an issue.
+// ---------------------------------------------------------------------------
+const META = /^(the|this)\s+(article|piece|post|item|story|report|write-?up|release)\s+(is|was|does|did|appears|seems|serves|reads|focuses|provides|offers|contains|makes)\b/i;
+const META_ANY = /\b(rather than|not|isn'?t|without)\s+(about\s+)?(a|any)\s+(specific|particular|single)\s+(transaction|deal|acquisition)\b|\bno\s+(specific|particular)\s+(transaction|deal|acquisition)\b|\b(not|isn'?t)\s+(directly\s+)?relevant\s+to\b/i;
+
+/** A summary without the classifier's remarks about the article itself ("The article is a market observation rather than a specific transaction."). */
+export function dropMeta(t: string): string;
+export function dropMeta(t: null | undefined): null;
+export function dropMeta(t: string | null | undefined): string | null;
+export function dropMeta(t: string | null | undefined): string | null {
+  if (t == null) return null;
+  return sentences(t).filter((s) => !META.test(s.trim()) && !META_ANY.test(s)).join(" ").trim();
+}
+
+const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec";
+const TITLE_DATE = new RegExp(`\\s*[-–|,]?\\s*(?:${MONTHS})\\.?\\s+\\d{1,2},\\s+\\d{4}\\s*$`);
+/** A headline without the publication date some feeds append to it ("Top 15 Add-On Investors December 28, 2026"). */
+export const plainTitle = (t: string): string => { const out = t.replace(TITLE_DATE, "").trim(); return out.length >= 12 ? out : t.trim(); };
+
+const CLOSING_FILE = /\b[\w-]+\.(png|jpe?g|svg|gif|webp|avif|ico|pdf|html?)\b/i;
+const CLOSING_TRAIL = /\b(came across|crossed (our|the) desk|turned up|surfaced|showed up|popped up|we (found|saw|spotted|logged|tracked|counted)|in (our|the) (feed|inbox|tracker|database))\b/i;
+/** Why a sign-off may not print, or null. It may not show a file name, say how items reach us, or carry a count of its own. */
+export function closingProblem(t: string | null | undefined): string | null {
+  const s = (t ?? "").trim();
+  if (!s) return null;
+  if (CLOSING_FILE.test(s)) return "shows a file name";
+  if (CLOSING_TRAIL.test(s) || TRAIL.test(s)) return "says how items reach us";
+  if (/^\s*(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b[^.]*\b(deals?|compan(y|ies)|platforms?|add-ons?|closings?|moves?|funds?)\b/i.test(s)) return "carries a count that the issue does not check";
+  return null;
+}

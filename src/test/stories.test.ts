@@ -89,16 +89,16 @@ describe("the email with stories", () => {
   });
   const html = renderIssueEmail(c, opts);
   it("prints the story's headline and short version, and links to the page", () => {
-    expect(html).toContain(`href="https://thegppulse.com${ref.path}"`);
+    expect(html).toContain(`href="https://thegppulse.com${ref.path}?utm_source=newsletter`);
     expect(html).toContain(ref.headline);
     expect(html).toContain("It is Meridian&#39;s 26th add-on since 2021.");
     // Headline link and "Read the full story" under it.
-    expect(html.split(`href="https://thegppulse.com${ref.path}"`).length - 1).toBe(2);
+    expect(html.split(`href="https://thegppulse.com${ref.path}?utm_source=newsletter`).length - 1).toBe(2);
     expect(html).toContain(">Read the full story</a>");
   });
   it("links the Lede to the lead deal's story", () => {
     const lede = html.slice(html.indexOf("A lead about deal one"), html.indexOf(">Deals<"));
-    expect(lede).toContain('href="https://thegppulse.com/deals/sponsor-1-capital-target-1-co-aaaaaaa1"');
+    expect(lede).toContain('href="https://thegppulse.com/deals/sponsor-1-capital-target-1-co-aaaaaaa1?utm_source=newsletter');
     expect(lede).toContain("Read the full story");
   });
   it("leaves a deal without a story exactly as it was", () => {
@@ -153,7 +153,7 @@ describe("a Lede told on a below-the-radar deal", () => {
   it("links to that deal's story and does not run it again in the list", () => {
     const radar = { headline: "Calder Ridge Partners added Harlow Fastener Supply to Meridian Industrial", body: "Meridian Industrial acquired Harlow.", found_via: "Banker tombstone", source: "x", source_url: null, confirmed: true, story: ref, lead: true };
     const html = renderIssueEmail(issue({ editors_note: { headline: "Meridian buys Harlow", paragraphs: ["The short of it."] }, deal_tracker: [deal(1), deal(2)], below_radar: [radar] }), opts);
-    expect(html.split(`href="https://thegppulse.com${ref.path}"`).length - 1).toBe(1); // under the Lede only
+    expect(html.split(`href="https://thegppulse.com${ref.path}?utm_source=newsletter`).length - 1).toBe(1); // under the Lede only
     expect(html).not.toContain(ref.brief.slice(0, 40));
     expect(html).toContain("<b>Sponsor 1 Capital buys</b> ");
   });
