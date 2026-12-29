@@ -243,7 +243,8 @@ describe("the issue email", () => {
     expect(html).toContain("Forward this to a colleague.");
     expect(html).toContain("Closed a deal?");
     expect(html).toContain("https://thegppulse.com/tip?kind=closing");
-    expect(html).toContain("https://thegppulse.com/#subscribe");
+    expect(html).toContain("https://thegppulse.com/?utm_source=newsletter&amp;utm_medium=email&amp;utm_campaign=issue-");
+    expect(html).toContain("#subscribe");
     expect(html).toContain("https://thegppulse.com/unsubscribe?token=t");
     expect(html).not.toMatch(/undefined|null|NaN/);
   });

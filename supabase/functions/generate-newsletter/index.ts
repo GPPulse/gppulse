@@ -4,7 +4,7 @@ import { aiConfigured, chat, HOUSE_STYLE, parseJSON } from "../_shared/ai.ts";
 import { getStaff, isInternalCall, unauthorized } from "../_shared/auth.ts";
 import { CONFIG } from "../_shared/config.ts";
 import { editorInbox } from "../_shared/inbox.ts";
-import { lintIssue, lintStyle, tidy } from "../_shared/lint.ts";
+import { closingProblem, dropMeta, lintIssue, lintStyle, plainTitle, tidy } from "../_shared/lint.ts";
 import { isFridayIssue, issueDateLabel, issueDay } from "../_shared/issue-day.ts";
 import { dealContext, DealContext, fileLines, FOUND_VIA_LABEL, FoundVia, intelText, isBelowRadar, isCaughtUp, marketIntel } from "../_shared/intel.ts";
 import { announcedOn, archiveIds, lenderAsSponsor, sameDeal } from "../_shared/tracker.ts";
@@ -707,6 +707,9 @@ serve(async (req: Request): Promise<Response> => {
       editorial.editors_note.headline = tidy(editorial.editors_note.headline);
       editorial.editors_note.paragraphs = editorial.editors_note.paragraphs.map((p) => tidy(p));
       editorial.closing_line = tidy(editorial.closing_line);
+      // A sign-off that shows a file name, says how items reach us or makes its own count does not print.
+      const badClosing = closingProblem(editorial.closing_line);
+      if (badClosing) { console.warn(`sign-off dropped: ${badClosing}:`, editorial.closing_line); editorial.closing_line = ""; }
       // A take that still says how a deal was found is dropped; the deal runs without one.
       const keep = <T extends { take?: string; why_it_matters?: string }>(list: T[] | undefined): T[] =>
         (list ?? []).map((t) => ({ ...t, ...(t.take != null ? { take: tidy(t.take) } : {}), ...(t.why_it_matters != null ? { why_it_matters: tidy(t.why_it_matters) } : {}) }))
@@ -719,7 +722,7 @@ serve(async (req: Request): Promise<Response> => {
     // Apply editorial layer
     // The classifier sometimes leaves itself a note in brackets. Readers never see those.
     const clean = (t: string | null) => (t ? t.replace(/\s*\[(note|editor'?s? note|n\.?b\.?)[:\s][^\]]*\]/gi, "").replace(/\.\.\.\s*(?=[A-Z])/g, ". ").replace(/\s{2,}/g, " ").trim() : t);
-    const toArticle = (a: DbArticle): Article => ({ id: a.id, title: a.title, summary: clean(a.summary), category: a.category, source: a.source, source_url: a.source_url, fund_size_relevant: a.fund_size_relevant });
+    const toArticle = (a: DbArticle): Article => ({ id: a.id, title: plainTitle(a.title), summary: dropMeta(clean(a.summary)), category: a.category, source: a.source, source_url: a.source_url, fund_size_relevant: a.fund_size_relevant });
     const headlineArticles = headlinesOnly.map(toArticle);
     const pulseArticles = pulse.map(toArticle);
     if (editorial) {
@@ -734,9 +737,10 @@ serve(async (req: Request): Promise<Response> => {
     announced.sort((a, b) => Number(b.featured) - Number(a.featured) || (typeRank[a.deal_type] ?? 6) - (typeRank[b.deal_type] ?? 6));
     const readItem = editorial?.the_read ? readCandidates[editorial.the_read.index - 1] : undefined;
     const theRead = editorial?.the_read && readItem
-      ? { title: readItem.title, source: readItem.source, url: readItem.source_url, take: editorial.the_read.take }
+      ? { title: plainTitle(readItem.title), source: readItem.source, url: readItem.source_url, take: editorial.the_read.take }
       : null;
-
+    // The Read is chosen from the headlines and the macro items. It prints once, as The Read.
+    const notTheRead = (a: Article) => !theRead || !readItem || a.id !== readItem.id;
 
     const content: NewsletterContentV2 = {
       ...emptyContent(edition),
@@ -751,7 +755,7 @@ serve(async (req: Request): Promise<Response> => {
         sectors: edition === "weekly" ? intel.sectors ?? [] : [],
         radar: intel.radar ?? null,
       } : null,
-      top_headlines: headlineArticles,
+      top_headlines: headlineArticles.filter(notTheRead),
       deal_tracker: announced,
       fund_tracker: funds,
       people_moves: [
@@ -765,10 +769,10 @@ serve(async (req: Request): Promise<Response> => {
       ],
       on_the_market: editorItems.filter((e) => e.kind === "on_the_market"),
       overheard: editorItems.filter((e) => e.kind === "overheard" || e.kind === "reader_question"),
-      market_pulse: pulseArticles,
+      market_pulse: pulseArticles.filter(notTheRead),
       the_read: theRead,
       jobs: editorItems.filter((e) => e.kind === "job"),
-      closing_line: editorial?.closing_line ?? null,
+      closing_line: editorial?.closing_line || null,
       quality_flags: qualityFlags,
     };
 

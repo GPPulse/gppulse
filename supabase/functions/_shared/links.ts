@@ -48,3 +48,22 @@ export const isSharedHost = (raw: string): boolean => {
   const u = parse(raw);
   return !u || HOSTING.test(u.hostname);
 };
+
+/**
+ * Marks the letter's links to our own site so a visit from the email shows up as one in the site's
+ * analytics (utm_source=newsletter). Works on finished email HTML, where "&" in an address is
+ * already written "&amp;". Left alone: links that carry a reader's token (unsubscribe, preferences),
+ * partner links (/go/), links that already have a utm_source, and every outside link.
+ */
+export function tagSiteLinks(html: string, siteUrl: string, campaign: string): string {
+  const site = siteUrl.replace(/\/$/, "");
+  if (!site || isSharedHost(site)) return html;
+  const tag = `utm_source=newsletter&amp;utm_medium=email&amp;utm_campaign=${encodeURIComponent(campaign)}`;
+  const esc = site.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return html.replace(new RegExp(`href="(${esc}(?:[/?#][^"]*)?)"`, "g"), (whole, url: string) => {
+    if (/utm_source=|unsubscribe|preferences|token=|\/go\//i.test(url)) return whole;
+    const hash = url.indexOf("#");
+    const base = hash >= 0 ? url.slice(0, hash) : url, frag = hash >= 0 ? url.slice(hash) : "";
+    return `href="${base}${base.includes("?") ? "&amp;" : "?"}${tag}${frag}"`;
+  });
+}
